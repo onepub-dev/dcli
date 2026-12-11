@@ -1,6 +1,21 @@
 # Running Unit tests
 
-### Running unit tests.
+## Check process compatibility
+
+From the repository root, run the same focused check that Windows CI runs on
+the Dart beta and dev channels.
+
+```sh
+cd dcli
+dart pub get
+dart test test/src/process/process_arguments_test.dart
+```
+
+Run this on Windows to exercise batch files, shell built-ins and argument
+escaping. On Linux and macOS, the same file checks argument handling and
+launch errors and skips the Windows cases.
+
+## Running installation tests
 
 Running DCli unit tests can be a little tricky as they perform write operations on your file system. In particular the 'install' unit tests will delete your dcli installation which is rather inconvenient.
 

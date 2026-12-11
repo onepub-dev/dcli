@@ -1,111 +1,49 @@
 # Redirecting output
 
-This page talks about redirecting output from a process (app) that you run using one of the DCLI commands such as 'start'.
+By default, `start` prints stdout and stderr to the console. Use `Progress`
+to handle each stream separately. This also works on Windows when Dart
+passes `>` as a literal [shell argument](calling-apps.md#windows-shell-commands).
 
-If you are not familiar with concepts such as stdout and stdin then have a read of our primer on [stdin/stdout/stderr](../dart-basics/stdin-stdout-stderr.md).
+## Write stdout to a file
 
-If you have used bash then you may be familiar with the bash redirect operator '>'.  DCli also allows you to redirect output and the most common method we use is a 'Progress'.
-
-So let's have a look at how we use Progress to redirect the output of the 'start' command.
-
-By default, the `start` command prints all output (stdout and stderr) to the console. But what if we want to redirect stdout to a log file?
-
-Passing a Progress to the 'start' command allows you to redirect both stdout and stderr independently.
-
-### redirect stdout to a log
+This example appends the names of tracked files to `files.log` and sends
+errors to the console. Run it in a Git repository.
 
 ```dart
+import 'dart:io';
 import 'package:dcli/dcli.dart';
 
 void main() {
-
-
-import 'package:dcli/dcli.dart';
-
-void main() {
-
-  const pathToLog = 'log.txt';
-  print('running ls');
-  'ls *'.start(progress: Progress(pathToLog.append));
-
-  print('Displaying the log file');
-  cat(pathToLog);
+  const log = 'files.log';
+  'git ls-files'.start(progress: Progress(log.append, stderr: stderr.writeln));
 }
-
 ```
 
-### Redirect stderr
+The first callback receives each line of stdout. The optional `stderr`
+callback receives each line of stderr. If you omit it, `Progress` discards
+stderr.
 
-Redirect stderr to a log whilst still printing to stdout to the console
+## Write stderr to a file
+
+To keep stdout on the console and append errors to a log, swap the callbacks.
 
 ```dart
-void main() {
-  const pathToLog = 'log.txt';
-  print('running ls');
-  'ls *'.start(progress: Progress( print, stderr: (line) => pathToLog.append));
-
-  print('Displaying the log file');
-  cat(pathToLog);
-}
+const errorLog = 'errors.log';
+'git ls-files'.start(progress: Progress(print, stderr: errorLog.append));
 ```
 
-### long hand
+## Handle a non-zero exit code
 
-The above two examples use tear-offs which make it a little hard to understand what is going on so let's do it the long way:
+By default, DCli throws a `RunException` when an application exits with a
+non-zero code. Set `nothrow: true` to inspect the exit code yourself.
+In this example, Git returns 1 when it finds differences and 0 when the
+working tree matches the index.
 
 ```dart
-void main3() {
-  const pathToLog = 'log.txt';
-  print('running ls');
-  'ls *'.start(
-      progress: Progress((line) {
-      // the first positional argument to Progress is a lambda which is
-      /// called each time a line is written to stdout
-    print(line);
-  }, stderr: (line) {
-     /// the second named argument to Progress is a lambda which is
-     /// called each time a line is written to stderr
-    pathToLog.append(line);
-  }));
-
-  print('Displaying the log file');
-  cat(pathToLog);
-}
-
-```
-
-## dealing with errors
-
-When a console app writes to stderr it may also exit with a non-zero exit code.
-
-By default, the DCli 'start' command will throw an exception if an app exits with any value but zero.
-
-If you are looking to process the output from stderr in order to take some action when an error occurs, then you need to suppress DCli's default behaviour of throwing an exception.&#x20;
-
-In this case, you need to pass the 'nothrow' argument to start.
-
-```dart
-
-void main() {
-  final errors = <String>[];
-
-  final result = 'ls /fred'.start(
-      /// stop the start command from throwing if 'ls' returns a non-zero exit code
-      nothrow: true,
-      progress: Progress((line) {
-        // do nothing, so stdout is suppressed
-      }, stderr: (line) {
-        // add errors to the [errors] list
-        errors.add(line);
-      }));
-
-  /// non-zero exit code means we have a problem.
-  if (result.exitCode != 0) {
-    if (errors[0].contains('No such file')) {
-      printerr("The path passed to `ls` doesn't exist");
-    }
-  }
-  
+final result = 'git diff --quiet'.start(nothrow: true);
+if (result.exitCode == 1) {
+  print('There are unstaged changes.');
+} else if (result.exitCode != 0) {
+  print('Git failed with exit code ${result.exitCode}.');
 }
 ```
-

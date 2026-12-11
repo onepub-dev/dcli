@@ -33,9 +33,9 @@ import '../util/runnable_process.dart';
 /// Use [encoding] to control how output is decoded by the default Progress.
 /// If you supply a custom [Progress], [encoding] is ignored.
 ///
-/// Use the [runInShell] argument if you need your command to be spawned
-/// within a shell (e.g. bash). This may be necessary if you need to access
-/// a command builtin to the shell.
+/// Set [runInShell] to true for shell built-ins such as Windows `dir`.
+/// On Windows, Dart handles shell and batch file escaping. Use [env] for
+/// variable values and [start] with [Progress] for output redirection.
 ///
 /// The [privileged] argument attempts to escalate the priviledge that
 ///  the command is run
@@ -137,6 +137,16 @@ int? run(
 ///
 /// results in
 /// dontexpand.*
+///
+/// Pass each path as one argument, even when it contains spaces.
+///
+/// ```dart
+/// startFromArgs('dart', ['format', 'my project/lib']);
+/// ```
+///
+/// Leave [runInShell] off for Windows batch files. Dart handles escaping
+/// for batch files and shell commands. Use [env] for variable values and
+/// [Progress] for output redirection.
 ///
 /// By default [startFromArgs] will output both stdout and stderr to
 /// the console.
@@ -245,8 +255,10 @@ Progress startFromArgs(
 ///
 /// Current [privileged] is only supported under Linux.
 ///
-/// if [runInShell] is set to true (default is false) then command will
-/// be run in a shell (e.g. bash).
+/// Set [runInShell] to true for shell built-ins such as Windows `dir`.
+/// On Windows, Dart handles shell and batch file escaping. Use [env] for
+/// variable values and [Progress] for output redirection. See [startFromArgs]
+/// if you already have a list of arguments.
 ///
 /// Use [includeParentEnvironment] to control whether the child process
 /// inherits the current process environment.

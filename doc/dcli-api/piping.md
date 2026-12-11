@@ -1,20 +1,49 @@
 # Piping
 
-## Piping
+DCli 10.4.8 does not provide a `|` operator between command strings.
+If you want to filter output, you can do it in Dart. If another program
+needs to read the output, connect the two processes with `dart:io`.
 
-{% hint style="info" %}
-For complete API documentation refer to: [pub.dev](https://pub.dev/documentation/dcli/latest/dcli/dcli-library.html)
-{% endhint %}
+## Filter output in Dart
 
-Now let's pipe the output of one cli command to another.
+This example prints the first five tracked Dart files in a Git repository.
+`toList()` waits for the command to finish and stores its output in memory.
 
 ```dart
-('grep import *.dart' | 'head -n 5').forEach((line) => print(line)) ;
+import 'package:dcli/dcli.dart';
+
+void main() {
+  final files = 'git ls-files'.toList();
+  files.where((path) => path.endsWith('.dart')).take(5).forEach(print);
+}
 ```
 
-The above command launches 'grep' and 'head' to find all import lines in any Dart file and then trim the list \(via head\) to the first five lines and finally print those lines.
+For large outputs, use [Progress](redirecting-output.md) to handle each
+line as it arrives.
 
-Note: when you use pipe you MUST surround the pipe commands with parentheses \(\) due to a precedence issue. In the above example note the parentheses just before the .forEach and the matching one at the start of the line.
+## Connect two processes
 
-What we have now is the power of Bash and the elegance of Dart.
+This example sends the output of `git ls-files` to `sort`. Both programs
+must be on your path. Run it in a Git repository.
 
+```dart
+import 'dart:io';
+
+Future<void> main() async {
+  final source = await Process.start('git', ['ls-files']);
+  final sort = await Process.start('sort', []);
+  await Future.wait([
+    source.stdout.pipe(sort.stdin),
+    stdout.addStream(sort.stdout),
+    source.stderr.transform(systemEncoding.decoder).forEach(stderr.write),
+    sort.stderr.transform(systemEncoding.decoder).forEach(stderr.write),
+  ]);
+  final sourceCode = await source.exitCode;
+  final sortCode = await sort.exitCode;
+  exitCode = sourceCode != 0 ? sourceCode : sortCode;
+}
+```
+
+`pipe` closes the second process's input when the first process finishes
+writing. Reading stdout and both stderr streams concurrently keeps a full
+output buffer from blocking either process.

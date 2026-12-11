@@ -60,7 +60,7 @@ In this example we run the command 'wc' (word count) on the file 'fred.txt'. The
  'wc fred.text'.run;
 ```
 
-DCli adds a number of methods and operator overloads to the String class.
+DCli adds methods to the String class.
 
 These include:
 
@@ -71,9 +71,8 @@ These include:
 * toParagraph
 * firstLine
 * lastLine
-* \| operator
 
-This is the resulting syntax:
+Here are some examples.
 
 ```dart
     // run wc (word count) on a file
@@ -211,20 +210,20 @@ which('grep').path == '/usr/bin/grep';
 On Windows we might see one of:
 
 ```dart
-which('grep').path == 'C:\Windows\grep.exe';
-which('grep').path == 'C:\Windows\grep.bat';
+which('grep').path == r'C:\Windows\grep.exe';
+which('grep').path == r'C:\Windows\grep.bat';
 ```
 
 If you pass an extension to the which command then DCli will not search for alternate extensions:
 
 ```dart
-which('grep.exe').path == 'C:\Windows\grep.exe';
+which('grep.exe').path == r'C:\Windows\grep.exe';
 ```
 
-You can stop which searching for alternate extension by passing `extensionsSearch: false`
+You can stop which searching for alternate extension by passing `extensionSearch: false`
 
 ```dart
-which('grep', extensionSearch: false).notfound == true
+which('grep', extensionSearch: false).notfound;
 ```
 
 ## Escaping
@@ -263,18 +262,52 @@ Of course a better alternative is to avoid escaping whenever possible. The above
 
 The intent of this command is (imho)  much clearer.
 
-## Quotes
+## Passing arguments
 
-DCli aims to replicate bash processing rules for command lines that contain quotes.
+If you already have the arguments in a list, use `startFromArgs`. Each path
+can contain spaces without extra quotation marks. Pass the executable as the
+first parameter and put each argument in its own list entry.
 
-On Windows, DCli passes the executable and arguments separately to Dart.
-Use `startFromArgs` when you already have individual arguments, including
-paths containing spaces. Leave `runInShell` off for ordinary executables
-and batch files. Set it to true for shell built-ins such as `dir`.
+```dart
+startFromArgs('dart', ['format', 'my project/lib']);
+```
 
-With the [Windows process changes targeting Dart 3.15](https://github.com/dart-lang/sdk/issues/65014),
-Dart passes arguments literally for batch files and `runInShell: true`.
-Earlier SDKs may expand `%TEMP%` or interpret `|` and `>` as shell operators.
-Use `env['TEMP']` for the environment value, DCli's pipe operator for
-pipelines and `Progress` to capture output. If Dart rejects a command or
-argument during launch, DCli reports a `RunException`.
+When you pass a command string to `start`, DCli splits it into the executable
+and arguments. Use quotes to group words that form one argument.
+
+```dart
+start('dart format "my project/lib"');
+```
+
+DCli 10.4.8 prepares the arguments once. For example, on Linux
+and macOS a quoted [glob](glob-expansion.md) stays literal when the process
+starts.
+
+## Windows shell commands
+
+Leave `runInShell` at its default of `false` for executables and batch files
+(`.bat` and `.cmd`). Use `runInShell: true` for a command built into the
+Windows shell, such as `dir`.
+
+```dart
+final files = 'dir /b'.toList(runInShell: true);
+```
+
+The installed Dart SDK determines how Windows handles shell and batch
+arguments. With the [changes targeting Dart 3.15](https://github.com/dart-lang/sdk/issues/65014),
+Dart passes shell operators and variable references as literal arguments.
+This also applies to batch files when `runInShell` is false.
+
+If a script depends on the earlier behaviour, use these alternatives across
+SDK versions.
+
+* Read [environment variables](environment-variables.md) with `env['TEMP']`
+  instead of passing `%TEMP%`.
+* [Redirect output](redirecting-output.md) with `Progress` instead of putting
+  `>` in a command string.
+* [Process output or pipe it to another program](piping.md) instead of
+  putting `|` in a command string.
+
+If Dart rejects an executable or argument during launch, DCli throws
+`RunException`. The `nothrow` option only applies after a process starts
+and returns a non-zero exit code.

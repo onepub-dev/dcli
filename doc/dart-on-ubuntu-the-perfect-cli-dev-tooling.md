@@ -89,7 +89,7 @@ Whilst personally I despise Bash and its less than elegant syntax, you have to g
 In order to be able to replace our Bash scripts without re-inventing every linux app, it was going to be important that we were able to call existing CLI apps just as Bash does.
 
 ```dart
-var hondas = ('grep honda carts.txt' | 'head').toList();
+final hondas = 'grep honda cars.txt'.toList().take(10);
 
 for (final honda in hondas)
 {

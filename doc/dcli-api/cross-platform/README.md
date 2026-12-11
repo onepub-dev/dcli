@@ -253,34 +253,22 @@ On Windows you will need to have your Dart script expand the glob.
 
 There is a [glob](https://pub.dev/packages/glob) package on pub.dev that will help you to do this.
 
-## Executable Names
+## Executable names
 
-Naming conventions for executables differ between Linux/Mac OS and Windows.
-
-On a Linux system a executable normally doesn't have a file extension. On Windows the file extension is .exe.
-
-Further confusion is caused on Windows as when you enter a command such as 'regedit' on a terminal then Windows will search for regedit with a range of extensions such as .exe., .com, .bat, .msi ...
-
-Windows takes the list of extension from the PATHEX environment variable.
-
-To assist with finding the correct extension the DCli `which` function will search for a matching application with each of the extensions in PATHEX.
+On Windows, DCli uses the extensions in `PATHEXT` to find programs on
+`PATH`. For example, the same command can find `dart.exe` on Windows and
+`dart` on Linux or macOS.
 
 ```dart
-which('pub');
-> linux -> pub
-> windows -> pub.bat
+if (which('dart').found) {
+  start('dart --version');
+}
 ```
 
-This is intended to make it easier to run a command that may have different extensions on different OSs.
+DCli searches for extensions by default. If you specify an extension,
+DCli uses it as supplied. To disable DCli's extension search explicitly,
+pass `extensionSearch: false` to `which`, `start` or `startFromArgs`.
 
-You can disable this search behaviour by setting extensionSearch to false:
-
-```dart
-which('pub', extensionSearch: false);
-```
-
-You can also have Windows apply the the extension search by using the 'runInShell' option on the start command.
-
-```dart
-start('pub', runInShell: true);
-```
+You can launch a batch file directly. Use `runInShell: true` when you need
+a shell built-in such as `dir`. See [Windows shell commands](../calling-apps.md#windows-shell-commands)
+for how the Dart SDK handles arguments.

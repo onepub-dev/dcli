@@ -97,9 +97,9 @@ extension StringAsProcess on String {
   ///
   /// DCli performs Glob expansion on command arguments. See [run] for details.
   ///
-  /// Use [runInShell] if the command needs to be run inside
-  /// an OS shell (e.g bash).
-  ///    [runInShell] defaults to false.
+  /// Set [runInShell] to true for shell built-ins such as Windows `dir`.
+  /// Leave it off for executables and batch files. Use [Progress] to
+  /// redirect output instead of including shell operators in the command.
   ///
   /// Use [detached] to start the application as a fully
   /// detached subprocess.

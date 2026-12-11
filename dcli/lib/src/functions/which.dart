@@ -56,7 +56,7 @@ import '../../dcli.dart';
 /// if [extensionSearch] is true and the passed [appname]  doesn't have a file
 /// extension then when running on Windows the which  command will search
 /// for [appname] plus [appname] with each of the extensions listed
-/// in the Windows environment variable PATHEX.
+/// in the Windows environment variable PATHEXT.
 /// This feature is intended to make it easier to implement cross platform
 /// command search. In particular dart commands such as 'pub' will be 'pub'
 /// on Linux and 'pub.bat' on Windows. Using `which('pub')` will find `pub` on
