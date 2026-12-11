@@ -1,3 +1,7 @@
+# 10.4.8
+
+- Use DCli 10.4.8 for background warmup and Windows process argument handling.
+
 # 10.4.7
 
 - Ship the failed-warmup compile fix with matching generated version metadata.
