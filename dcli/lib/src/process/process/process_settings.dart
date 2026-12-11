@@ -2,7 +2,6 @@
 
 import 'package:dcli_core/dcli_core.dart';
 
-import '../../shell/shell.dart';
 import '../environment.dart';
 
 class ProcessSettings {
@@ -21,12 +20,6 @@ class ProcessSettings {
 
   var terminal = false;
 
-  var privileged = false;
-
-  var extensionSearch = true;
-
-  var isPriviledgedUser = false;
-
   var includeParentEnvironment = true;
 
   ProcessSettings(this.command,
@@ -35,20 +28,10 @@ class ProcessSettings {
       this.runInShell = false,
       this.detached = false,
       this.terminal = false,
-      this.privileged = false,
-      this.extensionSearch = true,
       this.includeParentEnvironment = true,
       ProcessEnvironment? environment})
       : environment = environment ?? ProcessEnvironment() {
     this.workingDirectory = workingDirectory ??= pwd;
-
-    /// If privileged has been requested we pass
-    /// the privileged status of the user across
-    /// as the Shell details will probably cached in this
-    /// isolate but not the called isolate.
-    if (privileged) {
-      isPriviledgedUser = Shell.current.isPrivilegedUser;
-    }
   }
 
   /// If we are running with mode terminal or detached then

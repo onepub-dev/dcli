@@ -315,8 +315,6 @@ class RunnableProcess {
         runInShell: runInShell,
         detached: detached,
         terminal: terminal,
-        privileged: privileged,
-        extensionSearch: extensionSearch,
         includeParentEnvironment: includeParentEnvironment,
         environment: ProcessEnvironment());
 

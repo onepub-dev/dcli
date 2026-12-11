@@ -12,12 +12,18 @@ jobs:
       matrix:
         # macos-latest is arm64 and macos-13 is x86_64 details here: https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners#standard-github-hosted-runners-for-public-repositories
         os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
-        # Can comment back in to test all beta, dev, 2.16.0, 2.17.0 if needed
         sdk: [stable]
+        include:
+          - os: windows-latest
+            sdk: beta
+          - os: windows-latest
+            sdk: dev
 
     steps:
       - uses: actions/checkout@v4.1.4
       - uses: dart-lang/setup-dart@v1.6.4
+        with:
+          sdk: ${{ matrix.sdk }}
 
       - name: Normalize Pub cache path
         if: runner.os == 'Windows'
@@ -34,7 +40,13 @@ jobs:
           dart pub get
           cd ..
 
+      - name: Check Windows process arguments on prerelease SDKs
+        if: matrix.sdk != 'stable'
+        working-directory: dcli
+        run: dart test test/src/process/process_arguments_test.dart
+
       - name: Activate DCLI SDK from Source
+        if: matrix.sdk == 'stable'
         run: |
           cd dcli_sdk
           dart pub global activate --source path .
@@ -44,6 +56,7 @@ jobs:
 
 
       - name: Run All Tests
+        if: matrix.sdk == 'stable'
         run: |
           cd dcli
           dart test .

@@ -278,10 +278,16 @@ class DartProject {
           // we run the clean in the background
           // by running another copy of dcli.
           print('DCli warmup started in the background.');
-          '${DCliPaths().dcliName} '
-                  '''-v=${join(io.Directory.systemTemp.path, 'dcli.warmup.log')}'''
-                  ' warmup $pathToProjectRoot'
-              .start(detached: true, runInShell: true, extensionSearch: false);
+          startFromArgs(
+            DCliPaths().dcliName,
+            [
+              "-v=${join(io.Directory.systemTemp.path, 'dcli.warmup.log')}",
+              'warmup',
+              pathToProjectRoot,
+            ],
+            detached: true,
+            extensionSearch: false,
+          );
         } else {
           // print(orange('Running pub get...'));
           if (upgrade) {

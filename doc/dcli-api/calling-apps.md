@@ -267,35 +267,14 @@ The intent of this command is (imho)  much clearer.
 
 DCli aims to replicate bash processing rules for command lines that contain quotes.
 
-Windows however causes some problems.
+On Windows, DCli passes the executable and arguments separately to Dart.
+Use `startFromArgs` when you already have individual arguments, including
+paths containing spaces. Leave `runInShell` off for ordinary executables
+and batch files. Set it to true for shell built-ins such as `dir`.
 
-If you are using the `start` command and passed command arguments that are quoted then AND you set `runInShell` to true then DCli will spawn your command via the Windows Command shell using the `/C` switch.
-
-The `/C` switch does some rather unhelpful processing of quotes:
-
-From the command help:
-
-```
-If /C or /K is specified, then the remainder of the command line after
-the switch is processed as a command line, where the following logic is
-used to process quote (") characters:
-
-    1.  If all of the following conditions are met, then quote characters
-        on the command line are preserved:
-
-        - no /S switch
-        - exactly two quote characters
-        - no special characters between the two quote characters,
-          where special is one of: &<>()@^|
-        - there are one or more whitespace characters between the
-          two quote characters
-        - the string between the two quote characters is the name
-          of an executable file.
-
-    2.  Otherwise, old behavior is to see if the first character is
-        a quote character and if so, strip the leading character and
-        remove the last quote character on the command line, preserving
-        any text after the last quote character.
-```
-
-
+With the [Windows process changes targeting Dart 3.15](https://github.com/dart-lang/sdk/issues/65014),
+Dart passes arguments literally for batch files and `runInShell: true`.
+Earlier SDKs may expand `%TEMP%` or interpret `|` and `>` as shell operators.
+Use `env['TEMP']` for the environment value, DCli's pipe operator for
+pipelines and `Progress` to capture output. If Dart rejects a command or
+argument during launch, DCli reports a `RunException`.

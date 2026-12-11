@@ -1,3 +1,8 @@
+# 10.4.8
+
+- Pass background warmup paths as separate arguments and prepare commands only once.
+- On Windows, shell and batch argument escaping follows the installed Dart SDK (issue #266).
+
 # 10.4.7
 
 - Correct the generated package version bundled with the 10.4.6 warmup fix.
