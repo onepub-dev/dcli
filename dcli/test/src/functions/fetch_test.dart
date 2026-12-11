@@ -7,10 +7,10 @@ library;
  * Written by Brett Sutton <bsutton@onepub.dev>, Jan 2022
  */
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dcli/dcli.dart';
-import 'package:dcli/src/util/parser.dart';
 import 'package:dcli_core/dcli_core.dart' as core;
 import 'package:path/path.dart' hide equals;
 import 'package:test/test.dart';
@@ -79,41 +79,6 @@ void main() {
         },
         create: false,
       );
-    });
-
-    test('Fetch with Headers', () async {
-      await core.withTempDirAsync((testRoot) async {
-        await core.withTempFileAsync(
-          (result) async {
-            final headers = {'Head1': 'value1', 'Head2': 'value2'};
-
-            /// httpbin echos the headers we pass.
-            /// However it capitalises the first letter of the header key.
-            /// So we preempt it by sending them capitialised.
-            await fetch(
-                url: 'https://httpbin.org/post',
-                saveToPath: result,
-                method: FetchMethod.post,
-                headers: headers,
-                data: FetchData.fromString('Hello World'));
-            final lines = read(result).toList();
-            final jsonMap = Parser(lines).jsonDecode() as Map<String, dynamic>;
-
-            final resultHeaders = jsonMap['headers'] as Map<String, dynamic>;
-            expect(resultHeaders.containsKey('Head1'), isTrue);
-            expect(resultHeaders['Head1'], equals('value1'));
-            expect(resultHeaders.containsKey('Head2'), isTrue);
-            expect(resultHeaders['Head2'], equals('value2'));
-          },
-          create: false,
-        );
-
-        // await withTempFileAsync ((sampleWav) {
-        //   fetch(url: '$baseURl/sample.wav', saveToPath: sampleWav);
-        //   expect(FileSync(sampleWav).length, equals(212948));
-        //   delete(sampleWav);
-        // }, create: false);
-      });
     });
   });
 
@@ -314,142 +279,120 @@ void main() {
   });
 
   group('post data', () {
-    // example of data returned from https://httpbin.org/post
-    // '{\r\n'
-    //     '  "args": {}, \r\n'
-    //     '  "data": "Hellow World", \r\n'
-    //     '  "files": {}, \r\n'
-    //     '  "form": {}, \r\n'
-    //     '  "headers": {\r\n'
-    //     '    "Accept-Encoding": "gzip", \r\n'
-    //     '    "Content-Length": "12", \r\n'
-    //     '    "Content-Type": "text/plain", \r\n'
-    //     '    "Host": "httpbin.org", \r\n'
-    //     '    "User-Agent": "Dart/2.14 (dart:io)", \r\n'
-    //     '    "X-Amzn-Trace-Id": "Root=1-6171cf8b-615d216f4bae3846659b6697"\r\n'
-    //     '  }, \r\n'
-    //     '  "json": null, \r\n'
-    //     '  "origin": "14.201.92.199", \r\n'
-    //     '  "url": "https://httpbin.org/post"\r\n'
-    //     '}'
-    test('send string', () async {
+    late HttpServer server;
+    late String url;
+    late HttpHeaders headers;
+    late String method;
+    late List<int> body;
+
+    setUp(() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      url = 'http://127.0.0.1:${server.port}/';
+      server.listen((request) async {
+        method = request.method;
+        headers = request.headers;
+        body = await request.fold<List<int>>(
+          [],
+          (bytes, chunk) => bytes..addAll(chunk),
+        );
+        request.response.write('ok');
+        await request.response.close();
+      });
+    });
+
+    Future<void> checkPost(
+      FetchData data,
+      List<int> expected,
+      String type,
+    ) async {
       await core.withTempFileAsync((file) async {
-        const content = 'Hellow World';
         await fetch(
-            url: 'https://httpbin.org/post',
-            method: FetchMethod.post,
-            data: FetchData.fromString(content),
-            saveToPath: file);
-        final map =
-            Parser(read(file).toList()).jsonDecode() as Map<String, dynamic>;
-        expect(map['data'] as String, equals(content));
-        expect(
-            (map['headers'] as Map<String, dynamic>)['Content-Type'] as String,
-            equals('text/plain'));
+          url: url,
+          method: FetchMethod.post,
+          headers: {'Head1': 'value1', 'Head2': 'value2'},
+          data: data,
+          saveToPath: file,
+        );
+        expect(method, 'POST');
+        expect(headers.value('Head1'), 'value1');
+        expect(headers.value('Head2'), 'value2');
+        expect(headers.value(HttpHeaders.contentTypeHeader), type);
+        expect(body, expected);
+        expect(File(file).readAsStringSync(), 'ok');
       }, create: false);
+    }
+
+    test('send string', () async {
+      const text = 'Hello World';
+      await checkPost(
+        FetchData.fromString(text),
+        utf8.encode(text),
+        'text/plain',
+      );
     });
 
     test('send file', () async {
-      await core.withTempFileAsync((pathToData) async {
-        await core.withTempFileAsync((file) async {
-          const content = 'Hellow World2';
-          pathToData.write(content);
-
-          await fetch(
-              url: 'https://httpbin.org/post',
-              method: FetchMethod.post,
-              data: FetchData.fromFile(pathToData),
-              saveToPath: file);
-          final map =
-              Parser(read(file).toList()).jsonDecode() as Map<String, dynamic>;
-          expect(map['data'] as String, equals('$content$eol'));
-          expect(
-              (map['headers'] as Map<String, dynamic>)['Content-Type']
-                  as String,
-              equals('text/plain'));
-        }, create: false);
+      await core.withTempFileAsync((path) async {
+        path.write('Hello World');
+        await checkPost(
+          FetchData.fromFile(path),
+          File(path).readAsBytesSync(),
+          'text/plain',
+        );
       });
     });
 
     test('send stream', () async {
-      await core.withTempFileAsync((pathToData) async {
-        await core.withTempFileAsync((file) async {
-          const content = 'Hellow World2';
-          pathToData.write(content);
-
-          await fetch(
-              url: 'https://httpbin.org/post',
-              method: FetchMethod.post,
-              data: FetchData.fromStream(File(pathToData).openRead()),
-              saveToPath: file);
-          final map =
-              Parser(read(file).toList()).jsonDecode() as Map<String, dynamic>;
-          expect(map['data'] as String, equals('$content$eol'));
-          expect(
-              (map['headers'] as Map<String, dynamic>)['Content-Type']
-                  as String,
-              equals('application/octet-stream'));
-        }, create: false);
+      await core.withTempFileAsync((path) async {
+        path.write('Hello World');
+        final file = File(path);
+        await checkPost(
+          FetchData.fromStream(file.openRead()),
+          file.readAsBytesSync(),
+          'application/octet-stream',
+        );
       });
     });
 
     test('send bytes', () async {
-      await core.withTempFileAsync((pathToData) async {
-        await core.withTempFileAsync((file) async {
-          const bytes = <int>[0, 1, 2, 3, 4, 5];
-
-          await fetch(
-              url: 'https://httpbin.org/post',
-              method: FetchMethod.post,
-              data: FetchData.fromBytes(bytes),
-              saveToPath: file);
-          final map =
-              Parser(read(file).toList()).jsonDecode() as Map<String, dynamic>;
-          expect((map['data'] as String).codeUnits, equals(bytes));
-          expect(
-              (map['headers'] as Map<String, dynamic>)['Content-Type']
-                  as String,
-              equals('application/octet-stream'));
-        }, create: false);
-      });
+      const bytes = [0, 1, 2, 3, 4, 5, 128, 255];
+      await checkPost(
+        FetchData.fromBytes(bytes),
+        bytes,
+        'application/octet-stream',
+      );
     });
 
-    /// you can't use data with get.
     test('bad data', () async {
-      await core.withTempFileAsync((pathToData) async {
-        await core.withTempFileAsync((file) async {
-          const content = 'Hellow World2';
-          pathToData.write(content);
-
-          expect(
-              () => fetch(
-                  url: 'https://httpbin.org/get',
-                  data: FetchData.fromFile(pathToData),
-                  saveToPath: file),
-              throwsA(predicate<FetchException>(
-                (e) => e.message.contains(
-                    'FetchData is not supported for the FetchMethod:'),
-              )));
-        }, create: false);
-      });
+      await core.withTempFileAsync((file) async {
+        await expectLater(
+          fetch(
+            url: url,
+            data: FetchData.fromString('invalid'),
+            saveToPath: file,
+          ),
+          throwsA(
+            isA<FetchException>().having(
+              (e) => e.message,
+              'message',
+              contains('FetchData is not supported for the FetchMethod:'),
+            ),
+          ),
+        );
+      }, create: false);
     });
 
     test('custom headers', () async {
       await core.withTempFileAsync((file) async {
         await fetch(
-            url: 'https://httpbin.org/get',
-            headers: {'X-Test-Header1': 'Value1', 'X-Test-Header2': 'Value2'},
-            saveToPath: file);
-        final map =
-            Parser(read(file).toList()).jsonDecode() as Map<String, dynamic>;
-        expect(
-            (map['headers'] as Map<String, dynamic>)['X-Test-Header1']
-                as String,
-            equals('Value1'));
-        expect(
-            (map['headers'] as Map<String, dynamic>)['X-Test-Header2']
-                as String,
-            equals('Value2'));
+          url: url,
+          headers: {'X-Test-Header1': 'Value1', 'X-Test-Header2': 'Value2'},
+          saveToPath: file,
+        );
+        expect(method, 'GET');
+        expect(headers.value('X-Test-Header1'), 'Value1');
+        expect(headers.value('X-Test-Header2'), 'Value2');
       }, create: false);
     });
   });

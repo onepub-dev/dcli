@@ -7,6 +7,8 @@ library;
  * Written by Brett Sutton <bsutton@onepub.dev>, Jan 2022
  */
 
+import 'dart:io';
+
 import 'package:dcli/dcli.dart';
 import 'package:dcli_core/dcli_core.dart' as core;
 import 'package:dcli_test/dcli_test.dart';
@@ -98,8 +100,10 @@ name: test
   });
 
   for (final upgrade in [false, true]) {
-    test('warmup runs after sudo privileges are dropped (upgrade: $upgrade)',
-        () async {
+    final scenario = Platform.isWindows
+        ? 'ignores SUDO_USER on Windows'
+        : 'runs after sudo privileges are dropped';
+    test('warmup $scenario (upgrade: $upgrade)', () async {
       await core.withTempDirAsync((tempDir) async {
         join(tempDir, 'pubspec.yaml').write('''
 name: dropped_sudo_warmup
@@ -108,8 +112,10 @@ environment:
 ''');
 
         await core.withEnvironmentAsync(() async {
-          expect(Shell.current.isSudo, isTrue);
-          expect(Shell.current.isPrivilegedUser, isFalse);
+          expect(Shell.current.isSudo, !Platform.isWindows);
+          if (!Platform.isWindows) {
+            expect(Shell.current.isPrivilegedUser, isFalse);
+          }
           await DartProject.fromPath(tempDir).warmup(upgrade: upgrade);
         }, environment: {'SUDO_USER': 'testuser'});
 

@@ -313,9 +313,14 @@ void main(List<String> args) async {
         DateTime(2000),
         reason: 'A warm start must reuse the extracted bundle.',
       );
-      final cachedLibrary = Directory(
-        p.join(marker.parent.path, 'lib'),
-      ).listSync().whereType<File>().single..deleteSync();
+      // SDKs can bundle additional libraries alongside the fixture.
+      final cachedLibrary =
+          Directory(
+              p.join(marker.parent.path, 'lib'),
+            ).listSync().whereType<File>().singleWhere(
+              (file) => p.basename(file.path).startsWith('libanswer'),
+            )
+            ..deleteSync();
       await verifyLauncher(packed);
       expect(
         cachedLibrary.existsSync(),
