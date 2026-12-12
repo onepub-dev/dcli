@@ -318,7 +318,7 @@ class NamedLock {
         await _withHardLock(
           fn: () async {
             // check for a lock files again as one may have
-            // been created between checking for their existance
+            // been created between checking for their existence
             // and the hard lock been taken.
             final locks = find(
               '*.$name',
