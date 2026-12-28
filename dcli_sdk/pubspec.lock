@@ -173,10 +173,10 @@ packages:
     dependency: "direct main"
     description:
       name: dcli
-      sha256: d5f38eb6c83c6f219e314d01468b57bffd4eb6da2dcf7f0c8031f104d049ce95
+      sha256: "574b7d5654d45cac66538dc7e9ed10ab66e1416c651f79ad64ba2d6b313306bc"
       url: "https://pub.dev"
     source: hosted
-    version: "10.4.9"
+    version: "10.4.10"
   dcli_common:
     dependency: "direct main"
     description:
