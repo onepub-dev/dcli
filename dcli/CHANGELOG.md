@@ -1,3 +1,10 @@
+# 10.4.10
+
+- Fix NamedLock release races by retrying serialization and Windows sharing
+  violations without silently abandoning ownership or blocking other resources.
+- Preserve live-owner checks and recover failed release cleanup on the next use.
+- Keep same-name locks in different directories independent.
+
 # 10.4.9
 
 - Join adjacent quoted and unquoted fragments into one command-line argument,
