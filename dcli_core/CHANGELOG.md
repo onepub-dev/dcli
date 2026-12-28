@@ -1,3 +1,11 @@
+# 10.4.1
+
+- Restore protected files and directories when the callback succeeds or throws (#279).
+- Freeze and contain backup paths, retain recoverable backups on restoration
+  failure and report both callback and restore errors without suppressing either.
+- Preserve ordinary POSIX file permissions during replacement, including
+  read-only modes, and stage content privately before writing (#280).
+
 # 10.4.0
 
 - Upgrade dependencies and raise the minimum Dart SDK to 3.7.0.
