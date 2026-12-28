@@ -1,3 +1,10 @@
+# Unreleased
+
+- Join adjacent quoted and unquoted fragments into one command-line argument,
+  and preserve the other quote character literally inside a quoted fragment.
+- Parse long arguments using slices instead of repeated string concatenation.
+- Filter hidden glob matches relative to the supplied working directory.
+
 # 10.4.8
 
 - Pass background warmup paths as separate arguments and prepare commands only once.

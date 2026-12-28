@@ -73,50 +73,65 @@ class ParsedCliCommand {
   List<_QArg> _parse(String commandLine) {
     final parts = <_QArg>[];
 
-    /// The word we are adding characters to, null when between words.
-    String? currentWord;
-    var wasQuoted = false;
-
-    /// The quote character that we are currently inside of, if any.
-    String? quote;
-    var escaped = false;
-
-    void endWord() {
-      if (currentWord != null) {
-        parts.add(_QArg.fromParsed(currentWord!, wasQuoted: wasQuoted));
+    // Scan literal runs by UTF-16 code unit, allocating a buffer only for
+    // words containing quotes or escape markers. This avoids repeatedly
+    // copying the entire word as each character is appended.
+    final length = commandLine.length;
+    var i = 0;
+    while (i < length) {
+      if (commandLine.codeUnitAt(i) == 0x20) {
+        i++;
+        continue;
       }
-      currentWord = null;
-      wasQuoted = false;
-    }
 
-    for (var i = 0; i < commandLine.length; i++) {
-      final char = commandLine[i];
+      StringBuffer? word;
+      var chunkStart = i;
+      var quote = 0;
+      var wasQuoted = false;
+      var started = false;
 
-      if (escaped) {
-        currentWord = (currentWord ?? '') + char;
-        escaped = false;
-      } else if (char == escapeCharacter) {
-        escaped = true;
-      } else if (quote != null) {
-        /// Everything, including the other type of quote, is literal
-        /// until we see the matching quote.
-        if (char == quote) {
-          quote = null;
-        } else {
-          currentWord = currentWord! + char;
+      while (i < length) {
+        final char = commandLine.codeUnitAt(i);
+        if (quote == 0 && char == 0x20) {
+          break;
         }
-      } else if (char == ' ') {
-        endWord();
-      } else if (char == '"' || char == "'") {
-        /// Quoted text is part of the current word, as it is in bash.
-        quote = char;
-        wasQuoted = true;
-        currentWord ??= '';
-      } else {
-        currentWord = (currentWord ?? '') + char;
+        if (char == escapeCharacter.codeUnitAt(0)) {
+          (word ??= StringBuffer()).write(commandLine.substring(chunkStart, i));
+          // The escaped code unit belongs to the next literal run.
+          chunkStart = ++i;
+          if (i < length) {
+            started = true;
+            i++;
+          }
+          continue;
+        }
+        if (char == quote && quote != 0 ||
+            quote == 0 && (char == 0x22 || char == 0x27)) {
+          (word ??= StringBuffer()).write(commandLine.substring(chunkStart, i));
+          if (quote == 0) {
+            quote = char;
+            wasQuoted = true;
+            started = true;
+          } else {
+            quote = 0;
+          }
+          chunkStart = ++i;
+          continue;
+        }
+        started = true;
+        i++;
+      }
+
+      if (started) {
+        final tail = commandLine.substring(chunkStart, i);
+        parts.add(
+          _QArg.fromParsed(
+            word == null ? tail : (word..write(tail)).toString(),
+            wasQuoted: wasQuoted,
+          ),
+        );
       }
     }
-    endWord();
 
     if (parts.isEmpty) {
       throw InvalidArgumentException('The string did not contain a command.');
@@ -152,7 +167,6 @@ class ParsedCliCommand {
     return expanded;
   }
 }
-
 
 class _QArg {
   bool? wasQuoted;
@@ -201,7 +215,7 @@ class _QArg {
     final expanded = <String>[];
     if (arg == '~' ||
         arg.startsWith('~/') ||
-        (Settings().isWindows && arg.startsWith('~\\'))) {
+        (Settings().isWindows && arg.startsWith(r'~\'))) {
       arg = '$HOME${arg.substring(1)}';
     }
     if (needsExpansion) {
@@ -252,15 +266,16 @@ class _QArg {
   /// @Throwing(ArgumentError)
   /// @Throwing(PathException)
   bool isHidden(String workingDirectory, FileSystemEntity entity) {
-    final relativePath = truepath(
-      relative(entity.path, from: workingDirectory),
-    );
+    // Inspect names relative to the glob root, not the process current
+    // directory (which may itself be hidden). Explicit parent segments
+    // are navigation, not hidden file names.
+    final relativePath = relative(entity.path, from: workingDirectory);
 
     final parts = relativePath.split(separator);
 
     var isHidden = false;
     for (final part in parts) {
-      if (part.startsWith('.')) {
+      if (part.startsWith('.') && part != '.' && part != '..') {
         isHidden = true;
         break;
       }
