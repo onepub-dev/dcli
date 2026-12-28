@@ -242,8 +242,24 @@ void main() {
             // Deliberately hold a handle with no FILE_SHARE_DELETE, proving
             // the deletion race without relying on timing between isolates.
             closeReader = Future<void>.delayed(
-              const Duration(milliseconds: 300),
-              handle.close,
+              const Duration(milliseconds: 50),
+              () async {
+                try {
+                  // Keep the reader open until an unrelated named lock
+                  // acquires and releases. Retry must not monopolize the
+                  // global serialization socket.
+                  final unrelated = NamedLock(
+                    name: 'unrelated-reader-gate',
+                    lockPath: lockPath,
+                    timeout: const Duration(seconds: 2),
+                  );
+                  await unrelated.withLockAsync(() async {
+                    expect(lock.observe().isHeld, isTrue);
+                  });
+                } finally {
+                  handle.close();
+                }
+              },
             );
           });
           expect(lock.observe().isHeld, isFalse);
@@ -262,6 +278,7 @@ void main() {
           timeout: const Duration(seconds: 2),
         );
         HANDLE? reader;
+        final elapsed = Stopwatch();
         try {
           await expectLater(
             lock.withLockAsync(() async {
@@ -281,8 +298,13 @@ void main() {
                 calloc.free(widePath);
               }
               expect(reader!.isValid, isTrue);
+              elapsed.start();
             }),
             throwsA(isA<DeleteException>()),
+          );
+          expect(
+            elapsed.elapsed,
+            greaterThanOrEqualTo(const Duration(seconds: 2)),
           );
           expect(lock.observe().isHeld, isTrue);
           expect(Directory(lockPath).listSync(), hasLength(1));
@@ -298,6 +320,38 @@ void main() {
         expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
       });
     }, skip: !Platform.isWindows);
+
+    test(
+      'Windows observation conservatively retains an unreadable live owner',
+      () async {
+        await core.withTempDirAsync((lockPath) async {
+          final lock = NamedLock(name: 'exclusive-read', lockPath: lockPath);
+          await lock.withLockAsync(() async {
+            final path = Directory(lockPath).listSync().single.path;
+            final widePath = path.toNativeUtf16();
+            final handle = CreateFile(
+              PCWSTR(widePath),
+              GENERIC_READ,
+              const FILE_SHARE_MODE(0),
+              null,
+              OPEN_EXISTING,
+              FILE_ATTRIBUTE_NORMAL,
+              null,
+            ).value;
+            calloc.free(widePath);
+            expect(handle.isValid, isTrue);
+            try {
+              expect(lock.observe().isHeld, isTrue);
+              expect(Directory(lockPath).listSync(), hasLength(1));
+            } finally {
+              handle.close();
+            }
+          });
+          expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
+        });
+      },
+      skip: !Platform.isWindows,
+    );
 
     test('withLock', () async {
       await core.withTempDirAsync((fs) async {
