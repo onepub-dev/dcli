@@ -329,7 +329,9 @@ class Ask extends core.DCliFunction {
   /// provided [validItems].
   /// If the validator fails it prints out the
   /// list of available inputs.
-  /// By default [caseSensitive] matches are off.
+  /// By default [caseSensitive] matches are off. An exact match takes
+  /// precedence over case-insensitive matches, otherwise the first matching
+  /// item is returned as listed (rather than as typed).
   static AskValidator inList(
     List<Object> validItems, {
     bool caseSensitive = false,
@@ -454,9 +456,9 @@ class _AskURL extends AskValidator {
   /// @Throwing(AskValidatorException)
   @override
   Future<String> validate(String line, {String? customErrorMessage}) async {
-    final finalLine = line.trim().toLowerCase();
+    final finalLine = line.trim();
 
-    if (!isURL(finalLine, protocols: protocols)) {
+    if (!isURL(finalLine.toLowerCase(), protocols: protocols)) {
       throw AskValidatorException(red(customErrorMessage ?? 'Invalid URL.'));
     }
     return finalLine;
@@ -838,30 +840,28 @@ class _AskValidatorList extends AskValidator {
   /// @Throwing(AskValidatorException)
   @override
   Future<String> validate(String line, {String? customErrorMessage}) async {
-    var finalline = line.trim();
-
-    if (caseSensitive) {
-      finalline = finalline.toLowerCase();
-    }
-    var found = false;
+    final trimmed = line.trim();
+    final folded = caseSensitive ? null : trimmed.toLowerCase();
+    String? foldedMatch;
     for (final item in validItems) {
-      var itemValue = item.toString();
-      if (caseSensitive) {
-        itemValue = itemValue.toLowerCase();
+      final itemValue = item.toString();
+      if (trimmed == itemValue) {
+        return itemValue;
       }
-
-      if (finalline == itemValue) {
-        found = true;
-        break;
+      if (folded != null &&
+          foldedMatch == null &&
+          folded == itemValue.toLowerCase()) {
+        foldedMatch = itemValue;
       }
     }
-    if (!found) {
-      throw AskValidatorException(
-        red(customErrorMessage ??
-            'The valid responses are ${validItems.join(' | ')}.'),
-      );
+
+    if (foldedMatch != null) {
+      return foldedMatch;
     }
 
-    return finalline;
+    throw AskValidatorException(
+      red(customErrorMessage ??
+          'The valid responses are ${validItems.join(' | ')}.'),
+    );
   }
 }
