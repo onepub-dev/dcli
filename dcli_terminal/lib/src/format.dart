@@ -54,7 +54,7 @@ class Format {
     delimiter ??= ' ';
 
     for (var col in cols) {
-      if (row.isNotEmpty) {
+      if (i > 0) {
         row += delimiter;
       }
 
