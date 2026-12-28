@@ -1,3 +1,8 @@
+# 10.4.11
+
+- Ship DCli 10.4.11 with reviewed Ask, terminal, protected-file restoration
+  and permission-preserving replacement fixes.
+
 # 10.4.10
 
 - Ship DCli 10.4.10 with corrected NamedLock release and Windows contention handling.
