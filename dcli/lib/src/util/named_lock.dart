@@ -57,9 +57,17 @@ class NamedLock {
 
   /// We use this to allow a lock to be-reentrant within an isolate.
   /// A non-zero value means we have the lock.
-  /// We maintain a lock count per
-  /// lock suffix to allow each suffix lock to be re-entrant.
+  /// We maintain a lock count per absolute lock file path, so two locks with
+  /// the same name in different directories do not share ownership.
   static final Map<String, int> _lockCounts = {};
+
+  /// A final release can suspend while waiting for the serialization socket.
+  /// Do not admit another callback as reentrant during that transition.
+  static final Map<String, Future<void>> _releasing = {};
+
+  /// If an unrecoverable/timeout release failed, retain ownership until a
+  /// subsequent call retries cleanup or the owning process exits.
+  static final Set<String> _pendingReleases = {};
 
   /// The duration to wait for a lock before timing out.
   final Duration _timeout;
@@ -97,8 +105,11 @@ class NamedLock {
     Duration timeout = const Duration(seconds: 30),
   }) : _timeout = timeout,
        _description = description {
-    _lockPath =
-        lockPath ?? join(rootPath, Directory.systemTemp.path, 'dcli', 'locks');
+    _lockPath = normalize(
+      absolute(
+        lockPath ?? join(rootPath, Directory.systemTemp.path, 'dcli', 'locks'),
+      ),
+    );
   }
 
   /// creates a lock file and then calls [fn]
@@ -119,6 +130,14 @@ class NamedLock {
       verbose(() => 'lockcount = $_lockCountForName');
 
       _createLockPath();
+
+      final releasing = _releasing[_lockKey];
+      if (releasing != null) {
+        await releasing;
+      }
+      if (_pendingReleases.contains(_lockKey)) {
+        await _releaseLock();
+      }
 
       if (_lockCountForName > 0 || (await _takeLock(waiting))) {
         lockHeld = true;
@@ -193,32 +212,96 @@ class NamedLock {
   }
 
   Future<void> _releaseLock() async {
-    if (_lockCountForName > 0) {
+    if (_lockCountForName == 0) {
+      return;
+    }
+    if (_lockCountForName > 1) {
       decLockCount;
+      return;
+    }
 
-      /// decLockCount changes the value of _locakCountForName
-      /// but the static analyser can't see this.
-      if (_lockCountForName == 0) {
-        verbose(() => 'Releasing lock: $_lockFilePath');
-
-        await _withHardLock(fn: () async => delete(_lockFilePath));
-
-        verbose(() => 'Releasing lock: $_lockFilePath');
-      }
+    final existing = _releasing[_lockKey];
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    final release = _finishRelease();
+    _releasing[_lockKey] = release;
+    try {
+      await release;
+    } finally {
+      unawaited(_releasing.remove(_lockKey));
     }
   }
 
-  int get _lockCountForName {
-    var lockCount = _lockCounts[name];
-    return lockCount ??= 0;
+  Future<void> _finishRelease() async {
+    try {
+      await _releaseLastLock();
+      decLockCount;
+      _pendingReleases.remove(_lockKey);
+    } catch (_) {
+      // A release failure is visible to the caller and must not convert an
+      // on-disk held lock to a fictitious unheld in-memory lock.
+      _pendingReleases.add(_lockKey);
+      rethrow;
+    }
   }
+
+  Future<void> _releaseLastLock() async {
+    final stopwatch = Stopwatch()..start();
+    FileSystemException? sharingError;
+    while (true) {
+      try {
+        final released = await _withHardLock(
+          fn: () async => _deleteLockFile(_lockFilePath),
+        );
+        if (released) {
+          verbose(() => 'Released lock: $_lockFilePath');
+          return;
+        }
+      } on FileSystemException catch (error) {
+        // _deleteLockFile only rethrows a Windows sharing violation. Keep
+        // ownership, but let other names use the socket between attempts.
+        sharingError = error;
+      }
+      if (stopwatch.elapsed >= _timeout) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    if (sharingError != null) {
+      throw DeleteException(
+        'NamedLock timed out deleting $_lockFilePath. Error: $sharingError',
+      );
+    }
+    throw LockException('NamedLock timed out releasing $_lockFilePath');
+  }
+
+  /// A read-only observer or other OS process may briefly hold a file without
+  /// delete sharing on Windows. Retain the error code instead of obscuring it
+  /// in the general-purpose delete wrapper. The caller retries this one error
+  /// only; every deletion attempt is serialized by the hard lock.
+  void _deleteLockFile(String path) {
+    try {
+      File(path).deleteSync();
+    } on FileSystemException catch (error) {
+      if (Platform.isWindows && error.osError?.errorCode == 32) {
+        rethrow;
+      }
+      throw DeleteException('An error occurred deleting $path. Error: $error');
+    }
+  }
+
+  String get _lockKey => normalize(absolute(_lockFilePath));
+
+  int get _lockCountForName => _lockCounts[_lockKey] ?? 0;
 
   /// increments the lock count and returns
   /// the new lock count.
   int get incLockCount {
     var lockCount = _lockCountForName;
     lockCount++;
-    _lockCounts[name] = lockCount;
+    _lockCounts[_lockKey] = lockCount;
     verbose(() => 'Incremented lock: $lockCount');
     return lockCount;
   }
@@ -228,7 +311,11 @@ class NamedLock {
   int get decLockCount {
     var lockCount = _lockCountForName;
     lockCount--;
-    _lockCounts[name] = lockCount;
+    if (lockCount == 0) {
+      _lockCounts.remove(_lockKey);
+    } else {
+      _lockCounts[_lockKey] = lockCount;
+    }
 
     verbose(() => 'Decremented lock: $_lockCountForName');
     return lockCount;
@@ -310,8 +397,10 @@ class NamedLock {
     /// This is to avoid a pseudp race condition under heavy load
     /// where the lock owner can't get the hardlock as
     /// all of the contenders constantly have it locked.
+    /// On Windows, reading the file outside the socket can prevent the owner
+    /// from deleting it, so contender reads must serialize with deletion.
     while (!taken && waitCount > 0) {
-      if (!_validLockFileExists) {
+      if (Platform.isWindows || !_validLockFileExists) {
         verbose(() => 'entering withHardLock waitCount: $waitCount');
 
         /// Take a hard lock and attempt to create a lock file.
@@ -438,7 +527,14 @@ class NamedLock {
         // then we delete it.
         if (exists(lock)) {
           verbose(() => red('Clearing old lock file: $lock'));
-          delete(lock);
+          try {
+            _deleteLockFile(lock);
+          } on FileSystemException {
+            // This stale file still has an open Windows handle. Do not count
+            // it as removed; retry on the next acquisition attempt instead
+            // of blocking all named locks on this socket.
+            continue;
+          }
         }
         lockFiles0--;
       }
@@ -460,13 +556,19 @@ class NamedLock {
     final processHelper = ProcessHelper();
     String lockContents;
     try {
-      lockContents = read(lockFile).toParagraph().trim();
-    } on ReadException {
-      // The owner released the lock after it was discovered.
-      return false;
-    } on FileSystemException {
-      // The owner released the lock after it was discovered.
-      return false;
+      lockContents = File(lockFile).readAsStringSync().trim();
+    } on FileSystemException catch (error) {
+      // A failed read is not evidence of a dead owner. Only an explicit
+      // file/path-not-found error proves the lock has vanished. For sharing
+      // or permission errors retain it while its PID is live; a later
+      // successful read checks start identity as usual.
+      final code = error.osError?.errorCode;
+      if (code == 2 || (Platform.isWindows && code == 3)) {
+        return false;
+      }
+      return processHelper.isRunning(lockOwnerPid);
+    } on FormatException {
+      return processHelper.isRunning(lockOwnerPid);
     }
     if (!lockContents.startsWith(_processStartIdentityPrefix)) {
       // Legacy lock files contain no process start identity.
@@ -486,7 +588,7 @@ class NamedLock {
   }
 
   /// Call [fn] with a hard lock held.
-  Future<void> _withHardLock({required Future<void> Function() fn}) async {
+  Future<bool> _withHardLock({required Future<void> Function() fn}) async {
     ServerSocket? socket;
 
     try {
@@ -498,7 +600,9 @@ class NamedLock {
 Hardlock taken for $name in ${Service.getIsolateId(Isolate.current)}'''),
         );
         await fn();
+        return true;
       }
+      return false;
     } finally {
       if (socket != null) {
         await socket.close();
