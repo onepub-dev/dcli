@@ -190,33 +190,34 @@ Future<R> withFileProtectionAsync<R>(
         //   }
         // }
       }
-      final result = await action();
+      // restore even when [action] throws.
+      try {
+        return await action();
+      } finally {
+        /// restore the protected entities
+        for (final path in protected) {
+          final paths = determinePaths(
+            path: path,
+            workingDirectory: workingDirectory0,
+            backupDir: backupDir,
+          );
+          {
+            if (!exists(paths.backupPath)) {
+              /// If the protected entity didn't exist before we started
+              /// the make certain it doesn't exist now.
+              _deleteEntity(paths.sourcePath);
+            }
 
-      /// restore the protected entities
-      for (final path in protected) {
-        final paths = determinePaths(
-          path: path,
-          workingDirectory: workingDirectory0,
-          backupDir: backupDir,
-        );
-        {
-          if (!exists(paths.backupPath)) {
-            /// If the protected entity didn't exist before we started
-            /// the make certain it doesn't exist now.
-            _deleteEntity(paths.sourcePath);
-          }
+            if (isFile(paths.backupPath)) {
+              await _restoreFile(paths);
+            }
 
-          if (isFile(paths.backupPath)) {
-            await _restoreFile(paths);
-          }
-
-          if (isDirectory(paths.backupPath)) {
-            _restoreDirectory(paths);
+            if (isDirectory(paths.backupPath)) {
+              _restoreDirectory(paths);
+            }
           }
         }
       }
-
-      return result;
     },
     keep: true,
   );
