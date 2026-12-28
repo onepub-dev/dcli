@@ -5,7 +5,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+import 'dart:ffi';
+import 'dart:io';
+
 import 'package:dcli_core/dcli_core.dart' as core;
+import 'package:ffi/ffi.dart';
 
 import '../../dcli.dart';
 
@@ -20,6 +24,8 @@ import '../../dcli.dart';
 /// line then set [all] to true;
 ///
 /// The [replace] method returns the no. of lines modified.
+/// Ordinary POSIX permission bits are preserved, including read-only modes.
+/// Ownership, ACLs and privileged set-ID bits are not preserved.
 ///
 /// During the process a tempory file called [path].tmp is created
 /// in the directory of [path].
@@ -42,8 +48,7 @@ int replace(
   Pattern existing,
   String replacement, {
   bool all = false,
-}) =>
-    _Replace().replace(path, existing, replacement, all: all);
+}) => _Replace().replace(path, existing, replacement, all: all);
 
 class _Replace extends core.DCliFunction {
   /// @Throwing(ArgumentError)
@@ -62,7 +67,19 @@ class _Replace extends core.DCliFunction {
     if (exists(tmp)) {
       delete(tmp);
     }
-    touch(tmp, create: true);
+    // Create an empty staged file and make it private before writing data.
+    // Apply the original ordinary POSIX permission bits only after writing.
+    // Do not carry privileged set-ID bits to a newly owned file. Windows ACL
+    // behaviour remains unchanged; POSIX mode bits do not model Windows ACLs.
+    final originalMode = Platform.isWindows
+        ? null
+        : File(path).statSync().mode & 0x1ff;
+    if (originalMode == null) {
+      touch(tmp, create: true);
+    } else {
+      File(tmp).createSync(exclusive: true);
+      _chmodReplace(tmp, 0x180); // 0600, before writing content.
+    }
     read(path).forEach((line) {
       String newline;
       if (all) {
@@ -77,6 +94,9 @@ class _Replace extends core.DCliFunction {
       tmp.append(newline);
     });
     if (changes != 0) {
+      if (originalMode != null) {
+        _chmodReplace(tmp, originalMode);
+      }
       move(path, '$path.bak');
       move(tmp, path);
       delete('$path.bak');
@@ -84,5 +104,28 @@ class _Replace extends core.DCliFunction {
       delete(tmp);
     }
     return changes;
+  }
+}
+
+/// Set POSIX permissions without an external command or a full-file copy.
+/// Darwin uses a 16-bit mode_t; Linux/Android use a 32-bit mode_t.
+void _chmodReplace(String path, int mode) {
+  final pointer = path.toNativeUtf8();
+  try {
+    final libc = DynamicLibrary.process();
+    final chmod = Platform.isMacOS || Platform.isIOS
+        ? libc.lookupFunction<
+            Int32 Function(Pointer<Utf8>, Uint16),
+            int Function(Pointer<Utf8>, int)
+          >('chmod')
+        : libc.lookupFunction<
+            Int32 Function(Pointer<Utf8>, Uint32),
+            int Function(Pointer<Utf8>, int)
+          >('chmod');
+    if (chmod(pointer, mode) != 0) {
+      throw FileSystemException('Unable to preserve file permissions', path);
+    }
+  } finally {
+    calloc.free(pointer);
   }
 }

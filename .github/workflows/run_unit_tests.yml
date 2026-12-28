@@ -61,12 +61,50 @@ jobs:
           cd dcli
           dart test .
 
+      - name: Run DCli Core tests
+        if: matrix.sdk == 'stable'
+        working-directory: dcli_core
+        run: dart test
+
+      - name: Run standalone DCli Input tests
+        if: matrix.sdk == 'stable'
+        working-directory: dcli_input
+        run: |
+          dart pub get
+          dart test
+
+      - name: Run standalone DCli Terminal tests
+        if: matrix.sdk == 'stable'
+        working-directory: dcli_terminal
+        run: |
+          dart pub get
+          dart test
+
+      - name: Use candidate packages for SDK tests
+        if: matrix.sdk == 'stable'
+        working-directory: dcli_sdk
+        shell: bash
+        run: |
+          cat > pubspec_overrides.yaml <<'YAML'
+          dependency_overrides:
+            dcli:
+              path: ../dcli
+            dcli_common:
+              path: ../dcli_common
+            dcli_core:
+              path: ../dcli_core
+            dcli_terminal:
+              path: ../dcli_terminal
+            dcli_test:
+              path: ../dcli_test
+          YAML
+
       - name: Run focused SDK release tests
         if: matrix.sdk == 'stable'
         working-directory: dcli_sdk
         run: |
           dart pub get
-          dart test test/src/script/project_constraint_test.dart test/src/commands/compile_failure_output_test.dart test/src/commands/system_install_test.dart
+          dart test test/src/script/project_constraint_test.dart test/src/commands/compile_failure_output_test.dart test/src/commands/system_install_test.dart test/src/script/commands/doctor_test.dart
 
       - name: Run SDK shell completion tests
         if: matrix.sdk == 'stable' && runner.os != 'Windows'
