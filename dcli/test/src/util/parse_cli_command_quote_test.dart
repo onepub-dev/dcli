@@ -111,19 +111,31 @@ void main(List<String> args) {
   stdout.write(jsonEncode(ParsedCliCommand('echo ../*.txt', args[0]).args));
 }
 """);
-      final result = await Process.run(Platform.resolvedExecutable, [
+      final process = await Process.start(Platform.resolvedExecutable, [
         '--packages=${p.absolute('.dart_tool', 'package_config.json')}',
         script.path,
         childDirectory.path,
       ], workingDirectory: hiddenCwd.path);
-      expect(result.exitCode, 0, reason: result.stderr.toString());
-      expect(jsonDecode(result.stdout as String), [
-        if (Platform.isWindows)
-          '../*.txt'
-        else
-          p.join(childDirectory.path, '..', 'visible.txt'),
-      ]);
+      try {
+        // A cold SDK startup/import can be slow on the shared CI runner.
+        // Bound the actual child, and keep draining both streams.
+        final result = await Future.wait<Object>([
+          process.exitCode,
+          process.stdout.transform(utf8.decoder).join(),
+          process.stderr.transform(utf8.decoder).join(),
+        ]).timeout(const Duration(seconds: 90));
+        expect(result[0], 0, reason: result[2].toString());
+        expect(jsonDecode(result[1] as String), [
+          if (Platform.isWindows)
+            '../*.txt'
+          else
+            p.join(childDirectory.path, '..', 'visible.txt'),
+        ]);
+      } finally {
+        process.kill();
+      }
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('command-string entry point delivers joined fragments to a child', () {
