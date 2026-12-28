@@ -1,3 +1,8 @@
+# 10.4.1
+
+- Centre middle-aligned columns using the inherited width (#278).
+- Preserve separators following empty leading cells.
+
 # 10.4.0
 
 - Upgrade to `dart_console` 5.1.0 and refresh development dependencies.

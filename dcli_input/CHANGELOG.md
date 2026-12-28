@@ -1,3 +1,9 @@
+# 10.4.2
+
+- Make Ask.inList honour caseSensitive, preferring an exact listed match
+  before a case-insensitive fallback (#276).
+- Preserve URL case and percent-escape spelling in Ask.url (#277).
+
 # 10.4.1
 
 - Redact answers from verbose logs when `ask(hidden: true)` is used.

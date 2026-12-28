@@ -1,3 +1,14 @@
+# 10.4.11
+
+- Make Ask.inList honour caseSensitive with exact-match precedence (#276).
+- Preserve accepted URL case and percent-escape spelling (#277).
+- Restore protected paths on callback success or error, reporting any
+  restoration failures with retained backup information (#279).
+- Preserve ordinary POSIX file permissions, including read-only modes in
+  replace (#280).
+- Require the corresponding core and terminal fixes, including centred
+  columns and separators after empty leading cells (#278).
+
 # 10.4.10
 
 - Fix NamedLock release races by retrying serialization and Windows sharing

@@ -1,5 +1,5 @@
 name: dcli_core
-version: 10.4.0
+version: 10.4.1
 homepage: https://dcli.onepub.dev
 documentation: https://dcli.onepub.dev
 description: A collection of functions that allow you to interact with the file system and OS environment
