@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import 'dart:io';
+
 import '../../dcli_core.dart';
 
 ///
@@ -57,7 +59,13 @@ class _Replace extends DCliFunction {
     if (exists(tmp)) {
       delete(tmp);
     }
-    touch(tmp, create: true);
+    // Start from a copy so that the new file keeps the permissions of [path].
+    // A file without owner write permission can't be truncated.
+    if (File(path).statSync().mode & 0x80 != 0) {
+      File(path).copySync(tmp).writeAsBytesSync(const []);
+    } else {
+      touch(tmp, create: true);
+    }
     withOpenLineFile(tmp, (tmpFile) {
       withOpenLineFile(path, (file) {
         file.readAll((line) {
