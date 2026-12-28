@@ -173,10 +173,10 @@ packages:
     dependency: "direct main"
     description:
       name: dcli
-      sha256: "574b7d5654d45cac66538dc7e9ed10ab66e1416c651f79ad64ba2d6b313306bc"
+      sha256: dd71e5bc4e2dcf11430757938d80b23a33e7bc7b4675bfe04aa00c0f2777d9a5
       url: "https://pub.dev"
     source: hosted
-    version: "10.4.10"
+    version: "10.4.11"
   dcli_common:
     dependency: "direct main"
     description:
@@ -189,18 +189,18 @@ packages:
     dependency: "direct main"
     description:
       name: dcli_core
-      sha256: "9739cb2f85df836f52c310f04a8669ce1aed2e82d6fc508735bbbb72b227d439"
+      sha256: "7cf059d6697549292051f87ab4a7eadc92319eb18a96ded45e33d75af90487e8"
       url: "https://pub.dev"
     source: hosted
-    version: "10.4.0"
+    version: "10.4.1"
   dcli_terminal:
     dependency: "direct main"
     description:
       name: dcli_terminal
-      sha256: "405054d77243e8f34e3abe80032f4039ca1bb6148bbddad29d087728b82c423d"
+      sha256: f5aefcb4e12b99d4aee66d4e620805392f0bb76379dffa1e3f16f48967c8b429
       url: "https://pub.dev"
     source: hosted
-    version: "10.4.0"
+    version: "10.4.1"
   dcli_test:
     dependency: "direct dev"
     description:
