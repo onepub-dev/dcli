@@ -5,7 +5,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 import '../../dcli_core.dart';
 
@@ -20,6 +23,8 @@ import '../../dcli_core.dart';
 /// line then set [all] to true;
 ///
 /// The [replace] method returns the no. of lines modified.
+/// Ordinary POSIX permission bits are preserved, including read-only modes.
+/// Ownership, ACLs and privileged set-ID bits are not preserved.
 ///
 /// The [existing] argument can be a simple String which or a regex.
 ///
@@ -44,8 +49,7 @@ int replace(
   Pattern existing,
   String replacement, {
   bool all = false,
-}) =>
-    _Replace().replace(path, existing, replacement, all: all);
+}) => _Replace().replace(path, existing, replacement, all: all);
 
 class _Replace extends DCliFunction {
   int replace(
@@ -59,33 +63,41 @@ class _Replace extends DCliFunction {
     if (exists(tmp)) {
       delete(tmp);
     }
-    // Start from a copy so that the new file keeps the permissions of [path].
-    // A file without owner write permission can't be truncated.
-    if (File(path).statSync().mode & 0x80 != 0) {
-      File(path).copySync(tmp).writeAsBytesSync(const []);
-    } else {
+    // Create an empty staged file and make it private before writing data.
+    // Apply the original ordinary POSIX permission bits only after writing.
+    // Do not carry privileged set-ID bits to a newly owned file. Windows ACL
+    // behaviour remains unchanged; POSIX mode bits do not model Windows ACLs.
+    final originalMode =
+        Platform.isWindows ? null : File(path).statSync().mode & 0x1ff;
+    if (originalMode == null) {
       touch(tmp, create: true);
+    } else {
+      File(tmp).createSync(exclusive: true);
+      _chmodReplace(tmp, 0x180); // 0600, before writing content.
     }
     withOpenLineFile(tmp, (tmpFile) {
-      withOpenLineFile(path, (file) {
-        file.readAll((line) {
-          String newline;
-          if (all) {
-            newline = line.replaceAll(existing, replacement);
-          } else {
-            newline = line.replaceFirst(existing, replacement);
-          }
-          if (newline != line) {
-            changes++;
-          }
+      // readAll manages its own read-only stream. Do not open the source
+      // with the default append-mode handle (read-only files are valid input).
+      LineFile(path).readAll((line) {
+        String newline;
+        if (all) {
+          newline = line.replaceAll(existing, replacement);
+        } else {
+          newline = line.replaceFirst(existing, replacement);
+        }
+        if (newline != line) {
+          changes++;
+        }
 
-          tmpFile.append(newline);
-          return true;
-        });
+        tmpFile.append(newline);
+        return true;
       });
     });
 
     if (changes != 0) {
+      if (originalMode != null) {
+        _chmodReplace(tmp, originalMode);
+      }
       move(path, '$path.bak');
       move(tmp, path);
       delete('$path.bak');
@@ -93,5 +105,29 @@ class _Replace extends DCliFunction {
       delete(tmp);
     }
     return changes;
+  }
+}
+
+/// Set POSIX permissions without an external command or a full-file copy.
+/// Darwin uses a 16-bit mode_t; Linux/Android use a 32-bit mode_t.
+void _chmodReplace(String path, int mode) {
+  final pointer = path.toNativeUtf8();
+  try {
+    final libc = DynamicLibrary.process();
+    final chmod =
+        Platform.isMacOS || Platform.isIOS
+            ? libc.lookupFunction<
+              Int32 Function(Pointer<Utf8>, Uint16),
+              int Function(Pointer<Utf8>, int)
+            >('chmod')
+            : libc.lookupFunction<
+              Int32 Function(Pointer<Utf8>, Uint32),
+              int Function(Pointer<Utf8>, int)
+            >('chmod');
+    if (chmod(pointer, mode) != 0) {
+      throw FileSystemException('Unable to preserve file permissions', path);
+    }
+  } finally {
+    calloc.free(pointer);
   }
 }
