@@ -329,7 +329,9 @@ class Ask extends core.DCliFunction {
   /// provided [validItems].
   /// If the validator fails it prints out the
   /// list of available inputs.
-  /// By default [caseSensitive] matches are off.
+  /// By default [caseSensitive] matches are off. An exact match takes
+  /// precedence over case-insensitive matches, otherwise the first matching
+  /// item is returned as listed (rather than as typed).
   static AskValidator inList(
     List<Object> validItems, {
     bool caseSensitive = false,
@@ -838,28 +840,28 @@ class _AskValidatorList extends AskValidator {
   /// @Throwing(AskValidatorException)
   @override
   Future<String> validate(String line, {String? customErrorMessage}) async {
-    var finalline = line.trim();
-    var found = false;
+    final trimmed = line.trim();
+    final folded = caseSensitive ? null : trimmed.toLowerCase();
+    String? foldedMatch;
     for (final item in validItems) {
       final itemValue = item.toString();
-      final matches = caseSensitive
-          ? finalline == itemValue
-          : finalline.toLowerCase() == itemValue.toLowerCase();
-      if (matches) {
-        // return the item as listed rather than as typed.
-        finalline = itemValue;
-        found = true;
-        break;
+      if (trimmed == itemValue) {
+        return itemValue;
+      }
+      if (folded != null &&
+          foldedMatch == null &&
+          folded == itemValue.toLowerCase()) {
+        foldedMatch = itemValue;
       }
     }
 
-    if (!found) {
-      throw AskValidatorException(
-        red(customErrorMessage ??
-            'The valid responses are ${validItems.join(' | ')}.'),
-      );
+    if (foldedMatch != null) {
+      return foldedMatch;
     }
 
-    return finalline;
+    throw AskValidatorException(
+      red(customErrorMessage ??
+          'The valid responses are ${validItems.join(' | ')}.'),
+    );
   }
 }
