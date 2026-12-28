@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dcli/src/script/dart_project.dart';
+import 'package:dcli/src/version/version.g.dart' as dcli_version;
 import 'package:dcli_sdk/src/dcli/resource/generated/resource_registry.g.dart';
 import 'package:path/path.dart' as p;
 import 'package:pubspec_manager/pubspec_manager.dart';
@@ -11,8 +12,9 @@ void main() {
     final temp = Directory.systemTemp.createTempSync('dcli-template-');
     try {
       final pubspecPath = p.join(temp.path, 'pubspec.yaml');
-      ResourceRegistry.resources['template/project/full/pubspec.yaml']!
-          .unpack(pubspecPath);
+      ResourceRegistry.resources['template/project/full/pubspec.yaml']!.unpack(
+        pubspecPath,
+      );
       final template = PubSpec.loadFromPath(pubspecPath);
       final originalCore =
           (template.dependencies['dcli_core']! as DependencyVersioned)
@@ -22,9 +24,8 @@ void main() {
 
       final result = PubSpec.loadFromPath(pubspecPath);
       expect(
-        (result.dependencies['dcli']! as DependencyVersioned)
-            .versionConstraint,
-        '10.4.3',
+        (result.dependencies['dcli']! as DependencyVersioned).versionConstraint,
+        dcli_version.packageVersion,
       );
       expect(
         (result.dependencies['dcli_core']! as DependencyVersioned)

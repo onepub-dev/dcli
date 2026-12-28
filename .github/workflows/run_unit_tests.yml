@@ -60,6 +60,15 @@ jobs:
         run: |
           cd dcli
           dart test .
-      
-          
-          
+
+      - name: Run focused SDK release tests
+        if: matrix.sdk == 'stable'
+        working-directory: dcli_sdk
+        run: |
+          dart pub get
+          dart test test/src/script/project_constraint_test.dart test/src/commands/compile_failure_output_test.dart test/src/commands/system_install_test.dart
+
+      - name: Run SDK shell completion tests
+        if: matrix.sdk == 'stable' && runner.os != 'Windows'
+        working-directory: dcli_sdk
+        run: dart test test/src/script/commands/completion_test.dart

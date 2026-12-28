@@ -173,10 +173,10 @@ packages:
     dependency: "direct main"
     description:
       name: dcli
-      sha256: "0e3b2bec68f8d76e5f947902874af1ee768bddd2698187f65be11fc2a76bda36"
+      sha256: d5f38eb6c83c6f219e314d01468b57bffd4eb6da2dcf7f0c8031f104d049ce95
       url: "https://pub.dev"
     source: hosted
-    version: "10.4.8"
+    version: "10.4.9"
   dcli_common:
     dependency: "direct main"
     description:
@@ -453,10 +453,10 @@ packages:
     dependency: "direct main"
     description:
       name: pubspec_manager
-      sha256: "176b5736fc4d29debb1c08f84316b667dc789afd7853ea8bc6a3262bc72ec264"
+      sha256: f5af06c0d568ced1942539e87385a44301fe7287f430b27fbd35d7e780cf52ac
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.0"
+    version: "4.2.0"
   scope:
     dependency: "direct main"
     description:
@@ -565,10 +565,10 @@ packages:
     dependency: "direct main"
     description:
       name: strings
-      sha256: "8eccabcaad5f3b2d02b2bf8ca31ce1466fac7339229fd0472d63790f8c18095f"
+      sha256: b7afb79c2a2f287263f23a621159e901cce35e3391d26f2415e40e811b885c3f
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.1"
+    version: "4.2.1"
   sum_types:
     dependency: transitive
     description:
