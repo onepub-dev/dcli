@@ -73,8 +73,8 @@ class Format {
         case TableAlignment.right:
           row += col.padLeft(width);
         case TableAlignment.middle:
-          final padding = width = colwidth;
-          row += col.padLeft(padding);
+          final left = width > colwidth ? (width - colwidth) ~/ 2 : 0;
+          row += col.padLeft(colwidth + left).padRight(width);
       }
 
       i++;
