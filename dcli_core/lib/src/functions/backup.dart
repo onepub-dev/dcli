@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import 'dart:io';
+
 import 'package:dcli_common/dcli_common.dart';
 import 'package:path/path.dart';
 
@@ -95,7 +97,10 @@ void restoreFile(String pathToFile, {bool ignoreMissing = false}) {
 ///
 /// Allows you to nominate a list of files to be backed up
 /// before an operation commences
-/// and then restored once the operation completes.
+/// and then restored whether the operation succeeds or throws.
+/// If restoration succeeds, the original action error is rethrown unchanged.
+/// If restoration fails, remaining entries are still attempted and a
+/// [RestoreFileException] reports the failures and retained backup location.
 ///
 /// Currently the files a protected by making a copy of each file/directory
 /// into a unique system temp directory and then moved back once the
@@ -148,129 +153,217 @@ Future<R> withFileProtectionAsync<R>(
   // We only support searching for files by the glob pattern (not directories).
   // If the entry is a glob pattern then it is applied recusively.
 
-  final workingDirectory0 = workingDirectory ?? pwd;
-  final result = await withTempDirAsync(
-    (backupDir) async {
-      verbose(() => 'withFileProtection: backing up to $backupDir');
+  final workingDirectory0 = normalize(absolute(workingDirectory ?? pwd));
+  final requested = List<String>.of(protected);
+  final result = await withTempDirAsync((backupDir) async {
+    verbose(() => 'withFileProtection: backing up to $backupDir');
 
-      /// backup the protected files
-      /// to a backupDir
-      for (final path in protected) {
-        final paths = determinePaths(
-          path: path,
-          workingDirectory: workingDirectory0,
-          backupDir: backupDir,
+    // Resolve/validate all paths before any backup or callback. The same
+    // immutable snapshot drives restoration, even if the callback mutates
+    // its input list or changes the current directory.
+    final protectedPaths = <Paths>[];
+    final sources = <String>{};
+    for (final path in requested) {
+      final paths = _protectedPaths(path, workingDirectory0, backupDir);
+      if (sources.add(paths.sourcePath)) {
+        protectedPaths.add(paths);
+      }
+    }
+
+    /// backup the protected files
+    /// to a backupDir
+    for (final paths in protectedPaths) {
+      if (!exists(paths.sourcePath)) {
+        /// the file/directory doesn't exist.
+        /// During the restore process this path will be deleted
+        /// so that once again they don't exist.
+        continue;
+      }
+
+      if (isFile(paths.sourcePath)) {
+        if (!exists(dirname(paths.backupPath))) {
+          createDir(dirname(paths.backupPath), recursive: true);
+        }
+
+        /// the entity is a simple file.
+        copy(paths.sourcePath, paths.backupPath);
+      } else if (isDirectory(paths.sourcePath)) {
+        /// the entity is a directory so copy the whole tree
+        /// recursively.
+        if (!exists(paths.backupPath)) {
+          createDir(paths.backupPath, recursive: true);
+        }
+        copyTree(paths.sourcePath, paths.backupPath, includeHidden: true);
+      } else {
+        throw BackupFileException(
+          'Unsupported entity type for ${paths.sourcePath}. '
+          'Only files and directories are supported',
         );
-
-        if (!exists(paths.sourcePath)) {
-          /// the file/directory doesn't exist.
-          /// During the restore process this path will be deleted
-          /// so that once again they don't exist.
-          continue;
-        }
-
-        if (isFile(paths.sourcePath)) {
-          if (!exists(dirname(paths.backupPath))) {
-            createDir(dirname(paths.backupPath), recursive: true);
-          }
-
-          /// the entity is a simple file.
-          copy(paths.sourcePath, paths.backupPath);
-        } else if (isDirectory(paths.sourcePath)) {
-          /// the entity is a directory so copy the whole tree
-          /// recursively.
-          if (!exists(paths.backupPath)) {
-            createDir(paths.backupPath, recursive: true);
-          }
-          copyTree(paths.sourcePath, paths.backupPath, includeHidden: true);
-        } else {
-          throw BackupFileException(
-            'Unsupported entity type for ${paths.sourcePath}. '
-            'Only files and directories are supported',
-          );
-        }
-        // else {
-        //   /// Must be a glob.
-        //   for (final file in find(paths.source, includeHidden: true)
-        //        .toList()) {
-        //     // we need to determine the paths for each [file]
-        //     // as the can have a different relative path as we
-        //     // do a recursive search.
-        //     final paths = _determinePaths(
-        //         path: file, sourceDir: sourceDir, backupDir: backupDir);
-
-        //     if (!exists(dirname(paths.target))) {
-        //       createDir(dirname(paths.target), recursive: true);
-        //     }
-        //     copy(paths.source, paths.target);
-        //   }
-        // }
       }
-      // restore even when [action] throws.
+      // else {
+      //   /// Must be a glob.
+      //   for (final file in find(paths.source, includeHidden: true)
+      //        .toList()) {
+      //     // we need to determine the paths for each [file]
+      //     // as the can have a different relative path as we
+      //     // do a recursive search.
+      //     final paths = _determinePaths(
+      //         path: file, sourceDir: sourceDir, backupDir: backupDir);
+
+      //     if (!exists(dirname(paths.target))) {
+      //       createDir(dirname(paths.target), recursive: true);
+      //     }
+      //     copy(paths.source, paths.target);
+      //   }
+      // }
+    }
+    late R result;
+    Object? actionError;
+    StackTrace? actionStackTrace;
+    try {
+      result = await action();
+    } catch (error, stackTrace) {
+      actionError = error;
+      actionStackTrace = stackTrace;
+    }
+
+    // Restore on both success and failure. One failed restore must not
+    // prevent the remaining entries from being restored.
+    final failures = <Object>[];
+    for (final paths in protectedPaths) {
       try {
-        return await action();
-      } finally {
-        /// restore the protected entities
-        for (final path in protected) {
-          final paths = determinePaths(
-            path: path,
-            workingDirectory: workingDirectory0,
-            backupDir: backupDir,
-          );
-          {
-            if (!exists(paths.backupPath)) {
-              /// If the protected entity didn't exist before we started
-              /// the make certain it doesn't exist now.
-              _deleteEntity(paths.sourcePath);
-            }
-
-            if (isFile(paths.backupPath)) {
-              await _restoreFile(paths);
-            }
-
-            if (isDirectory(paths.backupPath)) {
-              _restoreDirectory(paths);
-            }
-          }
-        }
+        _restoreProtectedPath(paths);
+      } catch (error) {
+        failures.add('${paths.sourcePath}: $error');
       }
-    },
-    keep: true,
-  );
+    }
+    if (failures.isNotEmpty) {
+      throw RestoreFileException(
+        'Unable to restore protected files. Backups retained at $backupDir: '
+        '${failures.join('; ')}'
+        '${actionError == null ? '' : '. Action also failed: $actionError'}',
+        actionError: actionError,
+        actionStackTrace: actionStackTrace,
+        restoreFailures: failures,
+        backupDirectory: backupDir,
+      );
+    }
+    if (actionError != null) {
+      Error.throwWithStackTrace(actionError, actionStackTrace!);
+    }
+    return result;
+  }, keep: true);
 
   return result;
 }
 
-Future<void> _restoreFile(Paths paths) async {
-  await withTempFileAsync<void>(
-    (dotBak) async {
-      try {
-        if (exists(paths.sourcePath)) {
-          move(paths.sourcePath, dotBak);
-        }
-
-        // TODO(bsutton): consider only restoring the file if its last modified
-        /// time has changed.
-        move(paths.backupPath, paths.sourcePath);
-        if (exists(dotBak)) {
-          delete(dotBak);
-        }
-      } catch (e) {
-        /// The restore failed so if the dotBak file
-        /// exists lets at least restore that.
-        if (exists(dotBak)) {
-          /// this should never happen as if we have the dotBak
-          /// file then the originalFile should not exists.
-          /// but just in case.
-          if (exists(paths.sourcePath)) {
-            delete(paths.sourcePath);
-          }
-          move(dotBak, paths.sourcePath);
-        }
-      }
-    },
-    create: false,
+/// Keep normal relative paths in the documented relative backup subtree.
+/// A normalized relative path beginning with `..` would leave that subtree;
+/// map it through the absolute-path layout instead. Validate the final backup
+/// path before creating or removing anything at that location.
+Paths _protectedPaths(String path, String workingDirectory, String backupDir) {
+  if (path.isEmpty) {
+    throw ArgumentError.value(path, 'protected path', 'must not be empty');
+  }
+  final normalized = normalize(path);
+  final relativePath = isRelative(normalized);
+  final source = normalize(
+    absolute(relativePath ? join(workingDirectory, normalized) : normalized),
   );
+  final parentRelative = relativePath && split(normalized).first == '..';
+  final paths = determinePaths(
+    path: parentRelative ? source : normalized,
+    workingDirectory: workingDirectory,
+    backupDir: backupDir,
+  );
+  final backup = normalize(absolute(paths.backupPath));
+  if (!isWithin(backupDir, backup)) {
+    throw BackupFileException(
+      'Backup path escapes its unique directory: $path',
+    );
+  }
+  return Paths(source, backup);
+}
+
+/// Restore a file or a whole directory, including empty directories, without
+/// following an action-created symlink or discarding the changed entity until
+/// its replacement succeeds.
+void _restoreProtectedPath(Paths paths) {
+  if (!exists(paths.backupPath, followLinks: false)) {
+    _deleteEntity(paths.sourcePath);
+    return;
+  }
+
+  final parent = dirname(paths.sourcePath);
+  if (!isDirectory(parent)) {
+    createDir(parent, recursive: true);
+  }
+  final currentType = FileSystemEntity.typeSync(
+    paths.sourcePath,
+    followLinks: false,
+  );
+  Directory? staging;
+  String? previous;
+  var staged = false;
+  var copiedBackup = false;
+  try {
+    if (currentType != FileSystemEntityType.notFound) {
+      // Use the source filesystem for rollback. Renaming an action-created
+      // directory or symlink within this directory does not traverse it.
+      staging = Directory(parent).createTempSync('.dcli-restore-');
+      previous = join(staging.path, 'previous');
+      _renameEntity(paths.sourcePath, previous, currentType);
+      staged = true;
+    }
+
+    if (isDirectory(paths.backupPath)) {
+      // A whole-tree rename preserves empty directories. If the backup is on
+      // another filesystem, copy all contents before cleanup. Keep the
+      // backup intact if copying fails.
+      try {
+        Directory(paths.backupPath).renameSync(paths.sourcePath);
+      } on FileSystemException {
+        createDir(paths.sourcePath, recursive: true);
+        copyTree(paths.backupPath, paths.sourcePath, includeHidden: true);
+        copiedBackup = true;
+      }
+    } else {
+      move(paths.backupPath, paths.sourcePath);
+    }
+  } catch (error, stackTrace) {
+    try {
+      if (staged) {
+        _deleteEntity(paths.sourcePath);
+        _renameEntity(previous!, paths.sourcePath, currentType);
+      } else if (currentType == FileSystemEntityType.notFound) {
+        _deleteEntity(paths.sourcePath);
+      }
+      staging?.deleteSync(recursive: true);
+    } catch (rollbackError) {
+      throw RestoreFileException(
+        'Restore failed: $error. Rollback also failed: $rollbackError. '
+        'Changed entity retained at $previous; backup at ${paths.backupPath}.',
+      );
+    }
+    Error.throwWithStackTrace(error, stackTrace);
+  }
+  // The replacement succeeded; only now remove the action-created entity
+  // and a cross-filesystem backup. Cleanup errors must not roll back an
+  // already restored original, especially if backup deletion was partial.
+  staging?.deleteSync(recursive: true);
+  if (copiedBackup) {
+    deleteDir(paths.backupPath);
+  }
+}
+
+void _renameEntity(String from, String to, FileSystemEntityType type) {
+  if (type == FileSystemEntityType.directory) {
+    Directory(from).renameSync(to);
+  } else if (type == FileSystemEntityType.link) {
+    Link(from).renameSync(to);
+  } else {
+    File(from).renameSync(to);
+  }
 }
 
 /// @Throwing(ArgumentError)
@@ -287,7 +380,25 @@ String _backupFilePath(String pathToFile) {
 class RestoreFileException extends DCliException {
   /// Creates a [RestoreFileException] with the given
   /// message.
-  RestoreFileException(super.message);
+  RestoreFileException(
+    super.message, {
+    this.actionError,
+    this.actionStackTrace,
+    this.restoreFailures = const [],
+    this.backupDirectory,
+  });
+
+  /// The original action failure, when restoration also failed.
+  final Object? actionError;
+
+  /// The original action stack trace, when restoration also failed.
+  final StackTrace? actionStackTrace;
+
+  /// Details of each protected entry that could not be restored.
+  final List<Object> restoreFailures;
+
+  /// Directory containing backups retained for recovery after failure.
+  final String? backupDirectory;
 }
 
 /// Thrown by the [backupFile] function when
@@ -298,25 +409,13 @@ class BackupFileException extends DCliException {
   BackupFileException(super.message);
 }
 
-void _restoreDirectory(Paths paths) {
-  /// For directories we just recreate them if necessary.
-  /// This allows us to restore empty directories.
-  if (exists(paths.sourcePath)) {
-    deleteDir(paths.sourcePath);
-  }
-  createDir(paths.sourcePath, recursive: true);
-
-  /// The find command will return all of the nested files so
-  /// we don't need to restore them when we see the directory.
-  moveTree(paths.backupPath, paths.sourcePath, includeHidden: true);
-}
-
 void _deleteEntity(String path) {
-  if (isFile(path)) {
-    delete(path);
-  } else if (isDirectory(path)) {
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.directory) {
     deleteDir(path);
-  } else {
-    verbose(() => 'Path is of unsuported type');
+  } else if (type == FileSystemEntityType.link) {
+    Link(path).deleteSync();
+  } else if (type == FileSystemEntityType.file) {
+    delete(path);
   }
 }
