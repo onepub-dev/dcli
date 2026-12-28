@@ -454,9 +454,9 @@ class _AskURL extends AskValidator {
   /// @Throwing(AskValidatorException)
   @override
   Future<String> validate(String line, {String? customErrorMessage}) async {
-    final finalLine = line.trim().toLowerCase();
+    final finalLine = line.trim();
 
-    if (!isURL(finalLine, protocols: protocols)) {
+    if (!isURL(finalLine.toLowerCase(), protocols: protocols)) {
       throw AskValidatorException(red(customErrorMessage ?? 'Invalid URL.'));
     }
     return finalLine;
