@@ -16,8 +16,10 @@ import 'dart:isolate';
 import 'package:async/async.dart';
 import 'package:dcli/dcli.dart';
 import 'package:dcli_core/dcli_core.dart' as core;
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' hide equals;
 import 'package:test/test.dart';
+import 'package:win32/win32.dart';
 
 /// Throws [DCliException].
 /// @Throwing(ArgumentError)
@@ -138,15 +140,174 @@ void main() {
       );
     });
 
+    test(
+      'release waits for the hard lock instead of orphaning ownership',
+      () async {
+        await core.withTempDirAsync((lockPath) async {
+          final lock = NamedLock(name: 'release-gate', lockPath: lockPath);
+          ServerSocket? gate;
+          Future<void>? closeGate;
+          try {
+            await lock.withLockAsync(() async {
+              // Simulate a contender holding the serialization socket when the
+              // active owner starts releasing its file.
+              gate = await bindTestGate(lock.port);
+              closeGate = Future<void>.delayed(
+                const Duration(milliseconds: 300),
+                () async {
+                  await gate!.close();
+                },
+              );
+            });
+            expect(lock.observe().isHeld, isFalse);
+            expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
+          } finally {
+            await closeGate;
+          }
+        });
+      },
+    );
+
+    test('release timeout retains ownership and can be retried', () async {
+      await core.withTempDirAsync((lockPath) async {
+        final lock = NamedLock(
+          name: 'release-timeout',
+          lockPath: lockPath,
+          timeout: const Duration(seconds: 2),
+        );
+        ServerSocket? gate;
+        try {
+          await expectLater(
+            lock.withLockAsync(() async {
+              gate = await bindTestGate(lock.port);
+            }),
+            throwsA(isA<LockException>()),
+          );
+          expect(lock.observe().isHeld, isTrue);
+          expect(Directory(lockPath).listSync(), hasLength(1));
+        } finally {
+          await gate?.close();
+        }
+        // The previous callback has ended, but cleanup failed. A subsequent
+        // call must clean up the retained ownership before admitting work.
+        await lock.withLockAsync(() async {
+          expect(lock.observe().isHeld, isTrue);
+          expect(Directory(lockPath).listSync(), hasLength(1));
+        });
+        expect(lock.observe().isHeld, isFalse);
+        expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
+      });
+    });
+
+    test(
+      'same name in independent directories has independent ownership',
+      () async {
+        await core.withTempDirAsync((firstPath) async {
+          await core.withTempDirAsync((secondPath) async {
+            final first = NamedLock(name: 'same-name', lockPath: firstPath);
+            final second = NamedLock(name: 'same-name', lockPath: secondPath);
+            await first.withLockAsync(() async {
+              await second.withLockAsync(() async {
+                expect(first.observe().isHeld, isTrue);
+                expect(second.observe().isHeld, isTrue);
+              });
+              expect(first.observe().isHeld, isTrue);
+              expect(second.observe().isHeld, isFalse);
+            });
+            expect(first.observe().isHeld, isFalse);
+          });
+        });
+      },
+    );
+
+    test('Windows release waits for a reader without delete sharing', () async {
+      await core.withTempDirAsync((lockPath) async {
+        final lock = NamedLock(name: 'reader-gate', lockPath: lockPath);
+        Future<void>? closeReader;
+        try {
+          await lock.withLockAsync(() async {
+            final path = Directory(lockPath).listSync().single.path;
+            final widePath = path.toNativeUtf16();
+            final handle = CreateFile(
+              PCWSTR(widePath),
+              GENERIC_READ,
+              FILE_SHARE_READ | FILE_SHARE_WRITE,
+              null,
+              OPEN_EXISTING,
+              FILE_ATTRIBUTE_NORMAL,
+              null,
+            ).value;
+            calloc.free(widePath);
+            expect(handle.isValid, isTrue);
+            // Deliberately hold a handle with no FILE_SHARE_DELETE, proving
+            // the deletion race without relying on timing between isolates.
+            closeReader = Future<void>.delayed(
+              const Duration(milliseconds: 300),
+              handle.close,
+            );
+          });
+          expect(lock.observe().isHeld, isFalse);
+          expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
+        } finally {
+          await closeReader;
+        }
+      });
+    }, skip: !Platform.isWindows);
+
+    test('Windows reader timeout retains lock for later cleanup', () async {
+      await core.withTempDirAsync((lockPath) async {
+        final lock = NamedLock(
+          name: 'reader-timeout',
+          lockPath: lockPath,
+          timeout: const Duration(seconds: 2),
+        );
+        HANDLE? reader;
+        try {
+          await expectLater(
+            lock.withLockAsync(() async {
+              final path = Directory(lockPath).listSync().single.path;
+              final widePath = path.toNativeUtf16();
+              try {
+                reader = CreateFile(
+                  PCWSTR(widePath),
+                  GENERIC_READ,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE,
+                  null,
+                  OPEN_EXISTING,
+                  FILE_ATTRIBUTE_NORMAL,
+                  null,
+                ).value;
+              } finally {
+                calloc.free(widePath);
+              }
+              expect(reader!.isValid, isTrue);
+            }),
+            throwsA(isA<DeleteException>()),
+          );
+          expect(lock.observe().isHeld, isTrue);
+          expect(Directory(lockPath).listSync(), hasLength(1));
+        } finally {
+          if (reader?.isValid ?? false) {
+            reader!.close();
+          }
+        }
+        await lock.withLockAsync(() async {
+          expect(lock.observe().isHeld, isTrue);
+        });
+        expect(lock.observe().isHeld, isFalse);
+        expect(Directory(lockPath).listSync(), <FileSystemEntity>[]);
+      });
+    }, skip: !Platform.isWindows);
+
     test('withLock', () async {
       await core.withTempDirAsync((fs) async {
         await core.withTempFileAsync((logFile) async {
           print('logfile: $logFile');
           logFile.truncate();
 
-          final portBack = await spawn('background', logFile);
-          final portMid = await spawn('middle', logFile);
-          final portFore = await spawn('foreground', logFile);
+          final portBack = await spawn('background', logFile, fs);
+          final portMid = await spawn('middle', logFile, fs);
+          final portFore = await spawn('foreground', logFile, fs);
 
           await portBack.first;
           await portMid.first;
@@ -173,9 +334,17 @@ void main() {
               'foreground + 3',
             ]),
           );
+          for (var offset = 0; offset < actual.length; offset += 4) {
+            final owner = actual[offset].split(' + ').first;
+            expect(
+              actual.sublist(offset, offset + 4),
+              List.generate(4, (index) => '$owner + $index'),
+            );
+          }
+          expect(Directory(fs).listSync(), <FileSystemEntity>[]);
         });
-      }, keep: true);
-    }, skip: false);
+      });
+    });
 
     test(
       'Thrash test',
@@ -208,12 +377,32 @@ void main() {
   });
 }
 
-Future<ReceivePort> spawn(String message, String logFile) async {
-  final back = await Isolate.spawn(
-    writeToLog,
-    '$message;$logFile',
-    paused: true,
-  );
+// The serialization port is shared by every NamedLock, including parallel
+// test files. Wait for it rather than failing the fixture on unrelated work.
+Future<ServerSocket> bindTestGate(int port) async {
+  final stopwatch = Stopwatch()..start();
+  while (true) {
+    try {
+      return await ServerSocket.bind('127.0.0.1', port);
+    } on SocketException {
+      if (stopwatch.elapsed > const Duration(seconds: 5)) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+}
+
+Future<ReceivePort> spawn(
+  String message,
+  String logFile,
+  String lockPath,
+) async {
+  final back = await Isolate.spawn(writeToLog, (
+    message,
+    logFile,
+    lockPath,
+  ), paused: true);
   final port = ReceivePort();
   back
     ..addOnExitListener(port.sendPort)
@@ -221,11 +410,9 @@ Future<ReceivePort> spawn(String message, String logFile) async {
   return port;
 }
 
-Future<void> writeToLog(String data) async {
-  final parts = data.split(';');
-  final message = parts[0];
-  final log = parts[1];
-  await NamedLock(name: 'test').withLockAsync(() async {
+Future<void> writeToLog((String, String, String) data) async {
+  final (message, log, lockPath) = data;
+  await NamedLock(name: 'test', lockPath: lockPath).withLockAsync(() async {
     var count = 0;
     for (var i = 0; i < 4; i++) {
       final l = '$message + ${count++}';
