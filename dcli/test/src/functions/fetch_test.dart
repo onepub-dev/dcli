@@ -9,14 +9,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:dcli/dcli.dart';
 import 'package:dcli_core/dcli_core.dart' as core;
 import 'package:path/path.dart' hide equals;
 import 'package:test/test.dart';
-
-var baseURl =
-    'https://github.com/onepub-dev/dcli/raw/master/dcli/test/src/functions/fetch_downloads';
 
 /// @Throwing(ArgumentError)
 /// @Throwing(CreateDirException)
@@ -24,6 +22,82 @@ var baseURl =
 /// @Throwing(DeleteException)
 /// @Throwing(core.TouchException)
 void main() {
+  late HttpServer fixtureServer;
+  late HttpServer redirectServer;
+  late String baseUrl;
+  late Map<String, List<int>> fixtures;
+
+  setUpAll(() async {
+    final library = await Isolate.resolvePackageUri(
+      Uri.parse('package:dcli/dcli.dart'),
+    );
+    final fixtureDirectory = join(
+      dirname(dirname(library!.toFilePath())),
+      'test',
+      'src',
+      'functions',
+      'fetch_downloads',
+    );
+    fixtures = {
+      for (final sample in ['sample.aac', 'sample.wav'])
+        sample: File(join(fixtureDirectory, sample)).readAsBytesSync(),
+    };
+    fixtureServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    try {
+      redirectServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    } catch (_) {
+      await fixtureServer.close(force: true);
+      rethrow;
+    }
+    baseUrl = 'http://127.0.0.1:${redirectServer.port}';
+
+    // Serve the exact tracked WAV/AAC bytes. Preserve the previous external
+    // GitHub raw URL's cross-origin redirect using a second ephemeral port.
+    fixtureServer.listen((request) async {
+      final bytes = fixtures[request.uri.path.substring(1)];
+      if (bytes == null) {
+        request.response.statusCode = HttpStatus.notFound;
+      } else {
+        request.response.headers.contentType = ContentType.binary;
+        request.response.contentLength = bytes.length;
+        // Exercise streaming rather than returning one synthesized payload.
+        const chunkSize = 16 * 1024;
+        for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+          final end = offset + chunkSize < bytes.length
+              ? offset + chunkSize
+              : bytes.length;
+          request.response.add(bytes.sublist(offset, end));
+          await request.response.flush();
+        }
+      }
+      await request.response.close();
+    });
+    redirectServer.listen((request) async {
+      final sample = request.uri.path.substring(1);
+      if (fixtures.containsKey(sample)) {
+        await request.response.redirect(
+          Uri.parse('http://127.0.0.1:${fixtureServer.port}/$sample'),
+        );
+        return;
+      }
+      request.response.statusCode = sample == 'unavailable'
+          ? HttpStatus.serviceUnavailable
+          : HttpStatus.notFound;
+      request.response.write('fixture HTTP error');
+      await request.response.close();
+    });
+  });
+
+  tearDownAll(() async {
+    await redirectServer.close(force: true);
+    await fixtureServer.close(force: true);
+  });
+
+  void expectFixture(String path, String sample, int expectedLength) {
+    expect(fileLength(path), equals(expectedLength));
+    expect(File(path).readAsBytesSync(), orderedEquals(fixtures[sample]!));
+  }
+
   group('Fetch Single', () {
     // Don't know how to test this as it writes directly to stdout.
     // Need some way to hook Stdout
@@ -31,15 +105,15 @@ void main() {
       await core.withTempDirAsync((testRoot) async {
         await core.withTempFileAsync(
           (sampleAac) async {
-            await fetch(url: '$baseURl/sample.aac', saveToPath: sampleAac);
-            expect(fileLength(sampleAac), equals(14951));
+            await fetch(url: '$baseUrl/sample.aac', saveToPath: sampleAac);
+            expectFixture(sampleAac, 'sample.aac', 14951);
             delete(sampleAac);
           },
           create: false,
         );
 
         // await withTempFileAsync ((sampleWav) {
-        //   fetch(url: '$baseURl/sample.wav', saveToPath: sampleWav);
+        //   fetch(url: '$baseUrl/sample.wav', saveToPath: sampleWav);
         //   expect(FileSync(sampleWav).length, equals(212948));
         //   delete(sampleWav);
         // }, create: false);
@@ -51,13 +125,13 @@ void main() {
         await core.withTempFileAsync(
           (sampleAac) async {
             await fetch(
-              url: '$baseURl/sample.aac',
+              url: '$baseUrl/sample.aac',
               saveToPath: sampleAac,
               fetchProgress: (progress) {
                 Terminal().overwriteLine('${progress.progress * 100} %');
               },
             );
-            expect(fileLength(sampleAac), equals(14951));
+            expectFixture(sampleAac, 'sample.aac', 14951);
             delete(sampleAac);
           },
           create: false,
@@ -68,18 +142,35 @@ void main() {
       await core.withTempFileAsync(
         (sampleWav) async {
           await fetch(
-            url: '$baseURl/sample.wav',
+            url: '$baseUrl/sample.wav',
             saveToPath: sampleWav,
             fetchProgress: (progress) {
               Terminal().overwriteLine('${progress.progress * 100} %');
             },
           );
-          expect(fileLength(sampleWav), equals(212948));
+          expectFixture(sampleWav, 'sample.wav', 212948);
           delete(sampleWav);
         },
         create: false,
       );
     });
+  });
+
+  test('redirected stream reports complete progress and exact bytes', () async {
+    final events = <FetchProgress>[];
+    await core.withTempFileAsync((file) async {
+      await fetch(
+        url: '$baseUrl/sample.wav',
+        saveToPath: file,
+        fetchProgress: events.add,
+      );
+      expectFixture(file, 'sample.wav', 212948);
+      expect(events.any((event) => event.status == FetchStatus.downloading),
+          isTrue);
+      expect(events.last.status, FetchStatus.complete);
+      expect(events.last.progress, 1.0);
+      expect(events.last.downloaded, 212948);
+    }, create: false);
   });
 
   group('Fetch Multi', () {
@@ -90,7 +181,7 @@ void main() {
           ..writeAsStringSync('keep');
         await expectLater(
           fetchMultiple(urls: [
-            FetchUrl(url: 'https://example.invalid/file', saveToPath: existing.path)
+            FetchUrl(url: '$baseUrl/missing', saveToPath: existing.path)
           ]),
           throwsA(isA<FetchException>()),
         );
@@ -98,6 +189,23 @@ void main() {
       } finally {
         temp.deleteSync(recursive: true);
       }
+    });
+
+    test('propagates an HTTP failure from a new download', () async {
+      await core.withTempFileAsync((file) async {
+        await expectLater(
+          fetchMultiple(
+            urls: [FetchUrl(url: '$baseUrl/unavailable', saveToPath: file)],
+          ),
+          throwsA(
+            isA<FetchException>().having(
+              (e) => e.errorCode,
+              'HTTP status',
+              HttpStatus.serviceUnavailable,
+            ),
+          ),
+        );
+      }, create: false);
     });
 
     test('Fetch  ', () async {
@@ -110,17 +218,17 @@ void main() {
                   await fetchMultiple(
                     urls: [
                       FetchUrl(
-                        url: '$baseURl/sample.aac',
+                        url: '$baseUrl/sample.aac',
                         saveToPath: sampleAac,
                         progress: showProgress,
                       ),
                       FetchUrl(
-                          url: '$baseURl/sample.wav', saveToPath: sampleWav),
+                          url: '$baseUrl/sample.wav', saveToPath: sampleWav),
                     ],
                   );
                 });
-                expect(fileLength(sampleAac), equals(14951));
-                expect(fileLength(sampleWav), equals(212948));
+                expectFixture(sampleAac, 'sample.aac', 14951);
+                expectFixture(sampleWav, 'sample.wav', 212948);
 
                 delete(sampleAac);
                 delete(sampleWav);
@@ -142,19 +250,19 @@ void main() {
                 await fetchMultiple(
                   urls: [
                     FetchUrl(
-                      url: '$baseURl/sample.aac',
+                      url: '$baseUrl/sample.aac',
                       saveToPath: sampleAac,
                       progress: showProgress,
                     ),
                     FetchUrl(
-                      url: '$baseURl/sample.wav',
+                      url: '$baseUrl/sample.wav',
                       saveToPath: sampleWav,
                       progress: showProgress,
                     )
                   ],
                 );
-                expect(fileLength(sampleAac), equals(14951));
-                expect(fileLength(sampleWav), equals(212948));
+                expectFixture(sampleAac, 'sample.aac', 14951);
+                expectFixture(sampleWav, 'sample.wav', 212948);
               },
               create: false,
             );
@@ -169,13 +277,13 @@ void main() {
     await core.withTempFileAsync(
       (sampleAac) async {
         await fetch(
-          url: '$baseURl/sample.aac',
+          url: '$baseUrl/sample.aac',
           saveToPath: sampleAac,
           fetchProgress: (progress) {
             Terminal().overwriteLine('${progress.progress * 100} %');
           },
         );
-        expect(fileLength(sampleAac), equals(14951));
+        expectFixture(sampleAac, 'sample.aac', 14951);
       },
       suffix: 'acc',
       create: false,
@@ -184,13 +292,13 @@ void main() {
     final temp = await core.withTempFileAsync(
       (sampleWav) async {
         await fetch(
-          url: '$baseURl/sample.wav',
+          url: '$baseUrl/sample.wav',
           saveToPath: sampleWav,
           fetchProgress: (progress) {
             Terminal().overwriteLine('${progress.progress * 100} %');
           },
         );
-        expect(fileLength(sampleWav), equals(212948));
+        expectFixture(sampleWav, 'sample.wav', 212948);
         print('finished');
         return sampleWav;
       },
@@ -220,7 +328,7 @@ void main() {
 
     test('404', () async {
       await core.withTempFileAsync((file) async {
-        const url = 'https://github.com/xx234la43adre';
+        final url = '$baseUrl/missing';
 
         expect(
           () => fetch(url: url, saveToPath: file),
@@ -266,10 +374,10 @@ void main() {
         await core.withTempFileAsync(
           (sampleAac) async {
             await fetch(
-                url: '$baseURl/sample.aac',
+                url: '$baseUrl/sample.aac',
                 saveToPath: sampleAac,
                 fetchProgress: FetchProgress.showBytes);
-            expect(fileLength(sampleAac), equals(14951));
+            expectFixture(sampleAac, 'sample.aac', 14951);
             delete(sampleAac);
           },
           create: false,
