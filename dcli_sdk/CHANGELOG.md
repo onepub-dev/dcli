@@ -1,3 +1,7 @@
+# 10.4.10
+
+- Ship DCli 10.4.10 with corrected NamedLock release and Windows contention handling.
+
 # 10.4.9
 
 - Ship DCli 10.4.9 with corrected command quoting, glob filtering and faster parsing.
