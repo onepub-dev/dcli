@@ -457,9 +457,9 @@ class _AskURL extends AskValidator {
   /// @Throwing(AskValidatorException)
   @override
   String validate(String line, {String? customErrorMessage}) {
-    final finalLine = line.trim().toLowerCase();
+    final finalLine = line.trim();
 
-    if (!isURL(finalLine, protocols: protocols)) {
+    if (!isURL(finalLine.toLowerCase(), protocols: protocols)) {
       throw AskValidatorException(red(customErrorMessage ?? 'Invalid URL.'));
     }
     return finalLine;
