@@ -865,22 +865,20 @@ class _AskValidatorList extends AskValidator {
   @override
   String validate(String line, {String? customErrorMessage}) {
     var finalline = line.trim();
-
-    if (caseSensitive) {
-      finalline = finalline.toLowerCase();
-    }
     var found = false;
     for (final item in validItems) {
-      var itemValue = item.toString();
-      if (caseSensitive) {
-        itemValue = itemValue.toLowerCase();
-      }
-
-      if (finalline == itemValue) {
+      final itemValue = item.toString();
+      final matches = caseSensitive
+          ? finalline == itemValue
+          : finalline.toLowerCase() == itemValue.toLowerCase();
+      if (matches) {
+        // return the item as listed rather than as typed.
+        finalline = itemValue;
         found = true;
         break;
       }
     }
+
     if (!found) {
       throw AskValidatorException(
         red(customErrorMessage ??
