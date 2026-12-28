@@ -1,3 +1,7 @@
+# 10.4.9
+
+- Ship DCli 10.4.9 with corrected command quoting, glob filtering and faster parsing.
+
 # 10.4.8
 
 - Use DCli 10.4.8 for background warmup and Windows process argument handling.
