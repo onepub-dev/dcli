@@ -1,3 +1,9 @@
+# 10.4.2
+
+- Read multibyte UTF-8 lines correctly across buffer boundaries (#284).
+- Skip directories when looking for executables with which (#287).
+- Return no lines from head when zero lines are requested (#288).
+
 # 10.4.1
 
 - Restore protected files and directories when the callback succeeds or throws (#279).

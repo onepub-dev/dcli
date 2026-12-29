@@ -1,3 +1,8 @@
+# 10.4.3
+
+- Fix initial menu selection (#285).
+- Require DCli Core 10.4.2 for corrected line reading and filesystem helpers.
+
 # 10.4.2
 
 - Make Ask.inList honour caseSensitive, preferring an exact listed match
