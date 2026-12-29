@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import 'dart:io';
+
 import 'package:dcli_core/dcli_core.dart';
 import 'package:test/test.dart';
 
@@ -17,6 +19,14 @@ void main() {
         }
       });
       // var stream = await head(pathToFile, 10);
+    });
+  });
+
+  test('head of no lines is empty', () async {
+    await withTempFileAsync((path) async {
+      File(path).writeAsStringSync('one\ntwo\n');
+
+      expect(head(path, 0), <String>[]);
     });
   });
 }

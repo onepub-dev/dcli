@@ -20,10 +20,7 @@ List<String> head(String path, int lines) => _Head().head(path, lines);
 
 class _Head extends DCliFunction {
   /// @Throwing(HeadException)
-  List<String> head(
-    String path,
-    int lines,
-  ) {
+  List<String> head(String path, int lines) {
     verbose(() => 'head ${truepath(path)} lines: $lines');
 
     if (!exists(path)) {
@@ -32,6 +29,10 @@ class _Head extends DCliFunction {
 
     if (!isFile(path)) {
       throw HeadException('The path ${truepath(path)} is not a file.');
+    }
+
+    if (lines < 1) {
+      return [];
     }
 
     try {
@@ -43,8 +44,7 @@ class _Head extends DCliFunction {
         });
         return result;
       });
-    }
-    catch (e) {
+    } catch (e) {
       throw HeadException(
         'An error occured reading ${truepath(path)}. Error: $e',
       );
