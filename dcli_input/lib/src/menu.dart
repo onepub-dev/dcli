@@ -146,7 +146,7 @@ Future<T> menu<T>(
     index = int.parse(selected);
   }
 
-  return options[index - 1];
+  return displayList[index - 1];
 }
 
 class Menu {
@@ -168,7 +168,7 @@ class _MenuRange extends AskValidator {
   @override
   Future<String> validate(String line, {String? customErrorMessage}) async {
     final finalline = line.trim();
-    final value = num.tryParse(finalline);
+    final value = int.tryParse(finalline);
     if (value == null) {
       throw AskValidatorException(
         red(customErrorMessage ?? 'Value must be an integer from 1 to $limit'),
