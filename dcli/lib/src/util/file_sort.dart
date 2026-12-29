@@ -7,6 +7,7 @@
 
 import 'dart:io';
 
+import 'package:dcli_core/dcli_core.dart' as core;
 import 'package:path/path.dart';
 
 import '../../dcli.dart' as d;
@@ -106,37 +107,57 @@ class FileSort {
 
     var sentToPhase = false;
 
-    d.FileSync(_inputPath).read((l) {
-      list.add(_Line.fromString(_inputPath, l));
-      lineCount--;
+    // LineFile.readAll owns and closes its input handle. Opening a FileSync
+    // here would also open an unrelated append handle, preventing replacement
+    // or deletion of the input on Windows until that handle is closed.
+    try {
+      core.LineFile(_inputPath).readAll((l) {
+        list.add(_Line.fromString(_inputPath, l));
+        lineCount--;
 
-      if (lineCount == 0) {
-        lineCount = _mergeSize;
-        final phaseList = list;
-        list = [];
-        instance++;
-        sentToPhase = true;
+        if (lineCount == 0) {
+          lineCount = _mergeSize;
+          final phaseList = list;
+          list = [];
+          instance++;
+          sentToPhase = true;
 
-        _savePhase(
-          phaseDirectory,
-          1,
-          instance,
-          phaseList,
-          _lineDelimiter ?? eol,
-        );
+          _savePhase(
+            phaseDirectory,
+            1,
+            instance,
+            phaseList,
+            _lineDelimiter ?? eol,
+          );
+        }
+        return true;
+      });
+
+      if (!sentToPhase) {
+        _sortList(list);
+        _replaceFileWithSortedList(list);
+      } else {
+        if (list.isNotEmpty && list.length < _mergeSize) {
+          _savePhase(
+            phaseDirectory,
+            1,
+            ++instance,
+            list,
+            _lineDelimiter ?? eol,
+          );
+        }
+        _mergeSort(phaseDirectory);
       }
-      return true;
-    });
-
-    if (!sentToPhase) {
-      _sortList(list);
-      _replaceFileWithSortedList(list);
-    } else {
-      if (list.isNotEmpty && list.length < _mergeSize) {
-        _savePhase(phaseDirectory, 1, ++instance, list, _lineDelimiter ?? eol);
+    } catch (error, stack) {
+      // Keep the original sort failure if temporary cleanup also fails.
+      try {
+        phaseDirectory.deleteSync(recursive: true);
+      } on FileSystemException {
+        // The original exception is more useful than the cleanup failure.
       }
-      _mergeSort(phaseDirectory);
+      Error.throwWithStackTrace(error, stack);
     }
+    phaseDirectory.deleteSync(recursive: true);
   }
 
   /// @Throwing(ArgumentError)
@@ -324,36 +345,45 @@ class FileSort {
     final lines = <_Line>[];
     final files = d.find('*', workingDirectory: phaseDirectory.path).toList();
 
-    // Open and read the first line from each file.
-    for (final file in files) {
-      // Stays open while merging; closed once all of its lines are read.
-      lines.add(_Line(FileSync(file, fileMode: FileMode.read), _lineDelimiter));
-    }
-
-    // Sort the set of first lines.
-    _sortList(lines);
-
+    // Track every reader independently of the merge queue: a comparison or
+    // write can throw after a line has been removed from the queue.
+    final readers = <FileSync>{};
     const mergedFilename = 'merged.txt';
     final mergedPath = join(phaseDirectory.path, mergedFilename);
-    withOpenFile(mergedPath, (resultFile) {
-      while (lines.isNotEmpty) {
-        final line = lines.removeAt(0);
-        resultFile.append(line.line!, newline: _lineDelimiter);
+    try {
+      for (final file in files) {
+        final reader = FileSync(file, fileMode: FileMode.read);
+        readers.add(reader);
+        lines.add(_Line(reader, _lineDelimiter));
+      }
 
-        // a btree might give better performance as we wouldn't
-        // have to resort.
-        // If readNext returns false then the file is drained
-        // so we don't re-added to the list.
-        if (line.readNext()) {
-          lines.add(line);
-          _sortList(lines);
-        } else {
-          line
-            ..close()
-            ..delete();
+      _sortList(lines);
+
+      withOpenFile(mergedPath, (resultFile) {
+        while (lines.isNotEmpty) {
+          final line = lines.removeAt(0);
+          resultFile.append(line.line!, newline: _lineDelimiter);
+
+          if (line.readNext()) {
+            lines.add(line);
+            _sortList(lines);
+          } else {
+            final reader = line.source!..close();
+            readers.remove(reader);
+            d.delete(reader.path);
+          }
+        }
+      });
+    } catch (error, stack) {
+      for (final reader in readers) {
+        try {
+          reader.close();
+        } on FileSystemException {
+          // Do not mask the original comparison or I/O failure.
         }
       }
-    });
+      Error.throwWithStackTrace(error, stack);
+    }
 
     if (_inputPath == _outputPath) {
       final backup = '$_inputPath.bak';
@@ -366,7 +396,6 @@ class FileSort {
     } else {
       d.move(mergedPath, _outputPath, overwrite: true);
     }
-    d.deleteDir(phaseDirectory.path);
   }
 }
 
@@ -389,14 +418,6 @@ class _Line {
   bool readNext() {
     line = source!.readLine(lineDelimiter: lineDelimiter);
     return line != null;
-  }
-
-  void close() {
-    source!.close();
-  }
-
-  void delete() {
-    d.delete(source!.path);
   }
 
   @override
