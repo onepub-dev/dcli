@@ -1,3 +1,8 @@
+# 10.4.12
+
+- Ship DCli 10.4.12 with multibyte line reading, menu selection,
+  sorting and file-handle fixes.
+
 # 10.4.11
 
 - Ship DCli 10.4.11 with reviewed Ask, terminal, protected-file restoration
