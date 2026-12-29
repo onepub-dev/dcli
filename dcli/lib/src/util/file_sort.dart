@@ -66,11 +66,11 @@ class FileSort {
     String? fieldDelimiter,
     String? lineDelimiter, {
     this.verbose = false,
-  })  : _inputPath = inputPath,
-        _outputPath = outputPath,
-        _columns = columns,
-        _fieldDelimiter = fieldDelimiter,
-        _lineDelimiter = lineDelimiter {
+  }) : _inputPath = inputPath,
+       _outputPath = outputPath,
+       _columns = columns,
+       _fieldDelimiter = fieldDelimiter,
+       _lineDelimiter = lineDelimiter {
     for (final column in _columns) {
       if (_maxColumn! < column.ordinal!) {
         _maxColumn = column.ordinal;
@@ -117,7 +117,13 @@ class FileSort {
         instance++;
         sentToPhase = true;
 
-        _savePhase(phaseDirectory, 1, instance, phaseList, _lineDelimiter!);
+        _savePhase(
+          phaseDirectory,
+          1,
+          instance,
+          phaseList,
+          _lineDelimiter ?? eol,
+        );
       }
       return true;
     });
@@ -127,7 +133,7 @@ class FileSort {
       _replaceFileWithSortedList(list);
     } else {
       if (list.isNotEmpty && list.length < _mergeSize) {
-        _savePhase(phaseDirectory, 1, ++instance, list, _lineDelimiter!);
+        _savePhase(phaseDirectory, 1, ++instance, list, _lineDelimiter ?? eol);
       }
       _mergeSort(phaseDirectory);
     }
@@ -177,15 +183,20 @@ class FileSort {
 
       if (_maxColumn == 0) {
         // just compare the whole line.
-        result =
-            _columns[0]._comparator!.compareTo(_columns[0], lhs.line, rhs.line);
+        result = _columns[0]._comparator!.compareTo(
+          _columns[0],
+          lhs.line,
+          rhs.line,
+        );
       } else {
         // compare the defined columns
         for (final column in _columns) {
-          final direction =
-              column._sortDirection == SortDirection.ascending ? 1 : -1;
+          final direction = column._sortDirection == SortDirection.ascending
+              ? 1
+              : -1;
 
-          result = column._comparator!.compareTo(
+          result =
+              column._comparator!.compareTo(
                 column,
                 lhsColumns[column.ordinal! - 1],
                 rhsColumns[column.ordinal! - 1],
@@ -209,8 +220,9 @@ class FileSort {
     List<_Line> list,
     String lineDelimiter,
   ) {
-    final instanceFile =
-        File(join(phaseDirectory.path, 'phase$phase-$instance'));
+    final instanceFile = File(
+      join(phaseDirectory.path, 'phase$phase-$instance'),
+    );
 
     _sortList(list);
 
@@ -262,6 +274,10 @@ class FileSort {
           .._comparator = comparator
           .._sortDirection = sortDirection;
 
+        if (start.ordinal == end.ordinal) {
+          columns.add(end);
+          continue;
+        }
         int index;
         if (end.ordinal! > start.ordinal!) {
           index = 1;
@@ -310,13 +326,8 @@ class FileSort {
 
     // Open and read the first line from each file.
     for (final file in files) {
-      withOpenFile(
-        file,
-        (fileSync) {
-          lines.add(_Line(fileSync));
-        },
-        fileMode: FileMode.read,
-      );
+      // Stays open while merging; closed once all of its lines are read.
+      lines.add(_Line(FileSync(file, fileMode: FileMode.read), _lineDelimiter));
     }
 
     // Sort the set of first lines.
@@ -327,7 +338,7 @@ class FileSort {
     withOpenFile(mergedPath, (resultFile) {
       while (lines.isNotEmpty) {
         final line = lines.removeAt(0);
-        resultFile.append(line.line!);
+        resultFile.append(line.line!, newline: _lineDelimiter);
 
         // a btree might give better performance as we wouldn't
         // have to resort.
@@ -353,7 +364,7 @@ class FileSort {
       d.move(mergedPath, _inputPath);
       d.delete(backup);
     } else {
-      d.move(mergedPath, _outputPath);
+      d.move(mergedPath, _outputPath, overwrite: true);
     }
     d.deleteDir(phaseDirectory.path);
   }
@@ -366,15 +377,17 @@ class _Line {
 
   String? line;
 
-  _Line(this.source) {
+  _Line(this.source, this.lineDelimiter) {
     sourcePath = source!.path;
-    line = source!.readLine();
+    line = source!.readLine(lineDelimiter: lineDelimiter);
   }
 
-  _Line.fromString(this.sourcePath, this.line);
+  _Line.fromString(this.sourcePath, this.line) : lineDelimiter = null;
+
+  final String? lineDelimiter;
 
   bool readNext() {
-    line = source!.readLine();
+    line = source!.readLine(lineDelimiter: lineDelimiter);
     return line != null;
   }
 
@@ -396,7 +409,7 @@ enum SortDirection {
   ascending,
 
   ///
-  descending
+  descending,
 }
 
 ///
@@ -485,7 +498,8 @@ class MonthSort implements ColumnComparator {
     var finalmonthName = monthName.trim();
     if (finalmonthName.length < 3) {
       throw InvalidArgumentException(
-          'Month in must be at least 3 characters long');
+        'Month in must be at least 3 characters long',
+      );
     }
     finalmonthName = finalmonthName.substring(0, 3).toLowerCase();
 
@@ -513,7 +527,7 @@ class Column {
 
   static const Map<String, SortDirection> _directionMap = {
     'a': SortDirection.ascending,
-    'd': SortDirection.descending
+    'd': SortDirection.descending,
   };
 
   /// [ordinal] is the column index using base 1
@@ -558,7 +572,8 @@ class Column {
 
     if (ordinalOnly && digits < column.length) {
       throw InvalidArgumentException(
-          'Expected only a column no but found: $column');
+        'Expected only a column no but found: $column',
+      );
     }
 
     var type = 's';
@@ -582,7 +597,8 @@ class Column {
 
     if (_sortDirection == null) {
       throw InvalidArgumentException(
-          'The sort direction $direction is not valid');
+        'The sort direction $direction is not valid',
+      );
     }
   }
 
