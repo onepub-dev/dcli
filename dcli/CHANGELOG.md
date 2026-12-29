@@ -1,3 +1,10 @@
+# 10.4.12
+
+- Fix FileSync.readLine for multibyte characters (#284).
+- Fix initial menu selection (#285).
+- Fix sorting large files and close all input/merge handles even on failure, including Windows (#286, #289).
+- Require updated DCli Core with line-reading, which and head fixes (#284, #287, #288).
+
 # 10.4.11
 
 - Make Ask.inList honour caseSensitive with exact-match precedence (#276).
