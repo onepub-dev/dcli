@@ -32,4 +32,18 @@ void main() {
       expect(buffer.length, equals(1000));
     });
   });
+
+  test('read handles multi-byte characters and delimiters', () async {
+    await withTempFileAsync((path) async {
+      File(path).writeAsStringSync('café €\r\n\r\n日本 😀');
+
+      final file = LineFile(path, fileMode: FileMode.read);
+      final lines = [
+        for (var i = 0; i < 4; i++) file.read(lineDelimiter: '\r\n'),
+      ];
+      file.close();
+
+      expect(lines, ['café €', '', '日本 😀', null]);
+    });
+  });
 }

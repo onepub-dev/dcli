@@ -58,25 +58,18 @@ class FileSync {
   ///
   String? readLine({String? lineDelimiter}) {
     lineDelimiter ??= eol;
-    final line = StringBuffer();
+    final delimiter = utf8.encode(lineDelimiter);
+    // Collect the whole line before decoding, as a character may span bytes.
+    final bytes = <int>[];
     int byte;
-    var priorChar = '';
-
-    var foundDelimiter = false;
 
     while ((byte = _raf.readByteSync()) != -1) {
-      final char = utf8.decode([byte]);
-
-      if (_isLineDelimiter(priorChar, char, lineDelimiter)) {
-        foundDelimiter = true;
-        break;
+      bytes.add(byte);
+      if (_endsWith(bytes, delimiter)) {
+        return utf8.decode(bytes.sublist(0, bytes.length - delimiter.length));
       }
-
-      line.write(char);
-      priorChar = char;
     }
-    final endOfFile = line.isEmpty && !foundDelimiter;
-    return endOfFile ? null : line.toString();
+    return bytes.isEmpty ? null : utf8.decode(bytes);
   }
 
   ///
@@ -176,12 +169,17 @@ class FileSync {
     _raf.truncateSync(0);
   }
 
-  bool _isLineDelimiter(String priorChar, String char, String lineDelimiter) {
-    if (lineDelimiter.length == 1) {
-      return char == lineDelimiter;
-    } else {
-      return priorChar + char == lineDelimiter;
+  bool _endsWith(List<int> bytes, List<int> suffix) {
+    final start = bytes.length - suffix.length;
+    if (start < 0) {
+      return false;
     }
+    for (var i = 0; i < suffix.length; i++) {
+      if (bytes[start + i] != suffix[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
@@ -221,10 +219,7 @@ R withOpenFile<R>(
 /// See:
 ///  * [deleteSymlink]
 ///  * [resolveSymLink]
-void createSymLink({
-  required String targetPath,
-  required String linkPath,
-}) {
+void createSymLink({required String targetPath, required String linkPath}) {
   verbose(() => 'createLink targetPath: $targetPath linkPath $linkPath');
   Link(linkPath).createSync(targetPath);
 }
