@@ -69,14 +69,13 @@ Which which(
   bool verbose = false,
   bool extensionSearch = true,
   void Function(WhichSearch)? progress,
-}) =>
-    _Which().which(
-      appname,
-      first: first,
-      verbose: verbose,
-      extensionSearch: extensionSearch,
-      progress: progress,
-    );
+}) => _Which().which(
+  appname,
+  first: first,
+  verbose: verbose,
+  extensionSearch: extensionSearch,
+  progress: progress,
+);
 
 /// Returned from the [which] funtion to provide the details we discovered
 /// about  appname.
@@ -143,8 +142,11 @@ class _Which extends DCliFunction {
   }) {
     final results = Which();
     for (final path in PATH) {
-      final fullpath =
-          _appExists(path, appname, extensionSearch: extensionSearch);
+      final fullpath = _appExists(
+        path,
+        appname,
+        extensionSearch: extensionSearch,
+      );
       if (fullpath == null) {
         progress?.call(WhichSearch.notfound(path));
       } else {
@@ -178,7 +180,8 @@ class _Which extends DCliFunction {
     required bool extensionSearch,
   }) {
     final pathToAppname = join(pathTo, appname);
-    if (exists(pathToAppname)) {
+    // isFile follows links; a directory of the same name is not the app.
+    if (isFile(pathToAppname)) {
       return pathToAppname;
     }
     if (Settings().isWindows && extensionSearch && extension(appname).isEmpty) {
@@ -188,7 +191,7 @@ class _Which extends DCliFunction {
         final extensions = pathExt.split(';');
         for (final extension in extensions) {
           final fullname = '$pathToAppname$extension';
-          if (exists(fullname)) {
+          if (isFile(fullname)) {
             return fullname;
           }
         }
